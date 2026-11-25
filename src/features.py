@@ -118,7 +118,6 @@ def make_preprocessor():
     cat = make_pipeline(
         SimpleImputer(strategy="most_frequent"),
         OneHotEncoder(handle_unknown="ignore", min_frequency=20, sparse_output=False),
-        OneHotEncoder(handle_unknown="ignore", min_frequency=20, sparse_output=False),
     )
     return ColumnTransformer([("num", num, _plain_numeric_columns),
                               ("cyc", FunctionTransformer(encode_cyclical), _cyclical_columns),
