@@ -1,0 +1,4 @@
+data/raw/*.csv
+__pycache__/
+results.csv
+models/saved/

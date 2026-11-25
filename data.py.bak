@@ -1,0 +1,57 @@
+from pathlib import Path
+
+import pandas as pd
+from sklearn.compose import ColumnTransformer, make_column_selector as sel
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+import config
+
+
+def load_data(path=config.DATA_DIR):
+    """One row per delivered order, sorted by purchase time so split() can cut by position.
+    Features are only what is known when the order is placed; delivery dates just build the target."""
+    t = lambda n, **kw: pd.read_csv(Path(path) / f"olist_{n}_dataset.csv", **kw)
+    o = t("orders", parse_dates=["order_purchase_timestamp", "order_delivered_customer_date",
+                                 "order_estimated_delivery_date"])
+    o = o[o.order_status == "delivered"].dropna(subset=["order_delivered_customer_date"])
+    items = t("order_items").merge(t("products"), on="product_id", how="left").merge(
+        t("sellers"), on="seller_id", how="left")
+    items["volume_cm3"] = items.product_length_cm * items.product_height_cm * items.product_width_cm
+    g = items.groupby("order_id")
+    per_order = g.agg(n_items=("order_item_id", "count"), n_sellers=("seller_id", "nunique"),
+                      price=("price", "sum"), freight=("freight_value", "sum"),
+                      weight_g=("product_weight_g", "sum"), volume_cm3=("volume_cm3", "sum"),
+                      category=("product_category_name", "first"), seller_state=("seller_state", "first"))
+    pay = t("order_payments").groupby("order_id").agg(
+        payment_type=("payment_type", "first"), installments=("payment_installments", "max"))
+    df = (o.merge(t("customers")[["customer_id", "customer_state"]], on="customer_id")
+           .merge(per_order, on="order_id").merge(pay, on="order_id")
+           .sort_values("order_purchase_timestamp", kind="stable").reset_index(drop=True))
+    when = df.order_purchase_timestamp
+    df = df.assign(
+        order_hour=when.dt.hour, order_dow=when.dt.dayofweek, order_month=when.dt.month,
+        promised_days=(df.order_estimated_delivery_date - when).dt.total_seconds() / 86400,
+        same_state=(df.customer_state == df.seller_state).astype(int),
+        **{config.TARGET: (df.order_delivered_customer_date > df.order_estimated_delivery_date).astype(int)})
+    keep = ["customer_state", "seller_state", "same_state", "category", "payment_type", "installments",
+            "n_items", "n_sellers", "price", "freight", "weight_g", "volume_cm3", "promised_days",
+            "order_hour", "order_dow", "order_month"]
+    return df[keep], df[config.TARGET]
+
+
+def split(X, y):
+    """Train on the earliest orders, test on the latest (an order has one timestamp, so none is split)."""
+    n = int(len(X) * (1 - config.TEST_SIZE))
+    return X[:n], X[n:], y[:n], y[n:]
+
+
+def make_preprocessor():
+    num = make_pipeline(SimpleImputer(strategy="median"), StandardScaler())
+    cat = make_pipeline(
+        SimpleImputer(strategy="most_frequent"),
+        OneHotEncoder(handle_unknown="ignore", min_frequency=20, sparse_output=False),
+    )
+    return ColumnTransformer([("num", num, sel(dtype_include="number")),
+                              ("cat", cat, sel(dtype_exclude="number"))])
