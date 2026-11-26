@@ -27,7 +27,7 @@ def business_cost(y_true, y_pred):
 def with_tuned_threshold(model, n_rows):
     """Wrap a model so it flags 'late' at the cost-minimising threshold instead of the default 0.5.
 
-    With ~8% late orders, 0.5 almost never flags anything. The threshold is chosen on the latest
+    The best cut-off depends on the late rate and on C_FN:C_FP, so it is rarely 0.5. The threshold is chosen on the latest
     VAL_SIZE of the training rows (time order, so no future data), then the model is refit on all of them.
     """
     cut = int(n_rows * (1 - config.VAL_SIZE))
@@ -66,6 +66,8 @@ def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None):
 
 
 if __name__ == "__main__":
+    # Use the importable module's run(), so saved models reference src.train.business_cost and app.py can load them
+    from src.train import run
     config.SAVED_DIR.mkdir(parents=True, exist_ok=True)
     res = run(*split(*build_features()), only=sys.argv[1] if len(sys.argv) > 1 else None, save_dir=config.SAVED_DIR)
     print(res)

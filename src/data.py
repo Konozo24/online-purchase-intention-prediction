@@ -1,7 +1,7 @@
-"""Read the Olist tables from data/raw, clean them into one row per delivered order, and split by time.
+"""Read the DataCo supply-chain table from data/raw, clean it into one row per shipped order, and split by time.
 
-No model features live here (see features.py); delivery dates stay in the table because
-the target and the history features are built from them.
+No model features live here (see features.py); the delivery date stays in the table because
+the target and the history features are built from it.
 """
 from pathlib import Path
 
@@ -9,62 +9,36 @@ import pandas as pd
 
 from src import config
 
-PURCHASED = "order_purchase_timestamp"
-DELIVERED = "order_delivered_customer_date"
-PROMISED = "order_estimated_delivery_date"
-
-
-def _read(path, name, **kwargs):
-    return pd.read_csv(Path(path) / f"olist_{name}_dataset.csv", **kwargs)
-
-
-def _items_per_order(path):
-    """Collapse item rows to one row per order. Orders with several sellers keep the first seller."""
-    items = (_read(path, "order_items")
-             .merge(_read(path, "products"), on="product_id", how="left")
-             .merge(_read(path, "sellers"), on="seller_id", how="left"))
-    items["volume_cm3"] = items.product_length_cm * items.product_height_cm * items.product_width_cm
-    by_order = items.groupby("order_id")
-    summary = by_order.agg(
-        n_items=("order_item_id", "count"), n_sellers=("seller_id", "nunique"),
-        price=("price", "sum"), freight=("freight_value", "sum"),
-        category=("product_category_name", "first"), seller_id=("seller_id", "first"),
-        seller_state=("seller_state", "first"), seller_zip=("seller_zip_code_prefix", "first"))
-    # min_count=1 keeps "no dimensions recorded" as NaN for the imputer, instead of a fake 0
-    size = by_order[["product_weight_g", "volume_cm3"]].sum(min_count=1).rename(
-        columns={"product_weight_g": "weight_g"})
-    return summary.join(size)
-
-
-def _payments_per_order(path):
-    return _read(path, "order_payments").groupby("order_id").agg(
-        payment_type=("payment_type", "first"), installments=("payment_installments", "max"))
-
-
-def load_zip_coords(path=config.DATA_DIR):
-    """Average (lat, lng) of each zip-code prefix."""
-    return _read(path, "geolocation").groupby("geolocation_zip_code_prefix")[
-        ["geolocation_lat", "geolocation_lng"]].mean()
+PURCHASED = "order_date"
+DELIVERED = "delivered_date"
+RAW_CSV = "DataCoSupplyChainDataset.csv"
 
 
 def load_orders(path=config.DATA_DIR):
-    """One row per delivered order, sorted by purchase time, with the target and the basic time columns."""
-    orders = _read(path, "orders", parse_dates=[PURCHASED, DELIVERED, PROMISED])
-    orders = orders[orders.order_status == "delivered"].dropna(subset=[DELIVERED])
-    customers = _read(path, "customers")[["customer_id", "customer_state", "customer_zip_code_prefix"]]
+    """One row per shipped order, sorted by order time, with the target and the basic time columns."""
+    raw = pd.read_csv(Path(path) / RAW_CSV, encoding="latin-1")
+    raw.columns = raw.columns.str.strip()  # several DataCo headers carry trailing spaces
+    raw = raw[raw["Delivery Status"] != "Shipping canceled"]  # never shipped, so on time / late is undefined
+    raw[PURCHASED] = pd.to_datetime(raw["order date (DateOrders)"], format="%m/%d/%Y %H:%M")
 
-    df = (orders.merge(customers.rename(columns={"customer_zip_code_prefix": "customer_zip"}), on="customer_id")
-          .merge(_items_per_order(path), on="order_id")
-          .merge(_payments_per_order(path), on="order_id")
-          .sort_values(PURCHASED, kind="stable").reset_index(drop=True))
+    # DataCo has one row per order item; every item of an order shares its customer, shipping and outcome
+    df = raw.groupby("Order Id").agg(
+        **{PURCHASED: (PURCHASED, "first")},
+        customer_id=("Order Customer Id", "first"),
+        late=("Late_delivery_risk", "first"),
+        delivery_days=("Days for shipping (real)", "first"),
+        promised_days=("Days for shipment (scheduled)", "first"),
+        shipping_mode=("Shipping Mode", "first"), payment_type=("Type", "first"),
+        market=("Market", "first"), region=("Order Region", "first"), segment=("Customer Segment", "first"),
+        category=("Category Name", "first"), department=("Department Name", "first"),
+        n_items=("Order Item Id", "count"), quantity=("Order Item Quantity", "sum"),
+        sales=("Sales", "sum"), discount_rate=("Order Item Discount Rate", "mean"),
+    ).sort_values(PURCHASED, kind="stable").reset_index(drop=True)
 
     when = df[PURCHASED]
     return df.assign(
-        late=(df[DELIVERED] > df[PROMISED]).astype(int),
-        delivery_days=(df[DELIVERED] - when).dt.total_seconds() / 86400,
-        promised_days=(df[PROMISED] - when).dt.total_seconds() / 86400,
-        order_hour=when.dt.hour, order_dow=when.dt.dayofweek, order_month=when.dt.month,
-        category=df.category.fillna("unknown"))
+        **{DELIVERED: when + pd.to_timedelta(df.delivery_days, unit="D")},
+        order_hour=when.dt.hour, order_dow=when.dt.dayofweek, order_month=when.dt.month)
 
 
 def split(X, y):

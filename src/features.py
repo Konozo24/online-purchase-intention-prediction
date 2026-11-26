@@ -12,34 +12,19 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 
 from src import config
-from src.data import DELIVERED, PURCHASED, load_orders, load_zip_coords
+from src.data import DELIVERED, PURCHASED, load_orders
 
-SELLER_PRIOR_WEIGHT = 20  # a seller needs ~20 past orders before their own late rate outweighs the platform's
+PRIOR_WEIGHT = 20  # a route or customer needs ~20 past orders before its own late rate outweighs the platform's
 RECENT_WINDOW = "14D"  # how far back the platform-wide recent late rate looks
 CYCLICAL_PERIODS = {"order_hour": 24, "order_dow": 7, "order_month": 12}
 
 FEATURES = [
-    # customer_state is left out on purpose: route and distance features generalise better (see ablation)
-    "seller_state", "same_state", "category", "payment_type", "installments",
-    "n_items", "n_sellers", "price", "freight", "freight_ratio", "weight_g", "volume_cm3",
-    "promised_days", "distance_km", "route_mean_days", "route_slack_days",
-    "seller_n_prior", "seller_late_rate", "recent_late_rate",
+    "shipping_mode", "payment_type", "market", "region", "segment", "category", "department",
+    "promised_days", "n_items", "quantity", "sales", "discount_rate",
+    "route_n_prior", "route_late_rate", "route_mean_days", "route_slack_days",
+    "customer_n_prior", "customer_late_rate", "recent_late_rate",
     "order_hour", "order_dow", "order_month",
 ]
-
-
-def haversine_km(lat1, lng1, lat2, lng2):
-    """Great-circle distance between two points on Earth, in km."""
-    lat1, lng1, lat2, lng2 = map(np.radians, (lat1, lng1, lat2, lng2))
-    a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lng2 - lng1) / 2) ** 2
-    return 6371 * 2 * np.arcsin(np.sqrt(a))
-
-
-def add_distance(df, coords):
-    """Seller-to-customer distance, using the average coordinates of each zip-code prefix."""
-    seller = coords.reindex(df.seller_zip).to_numpy()
-    customer = coords.reindex(df.customer_zip).to_numpy()
-    return df.assign(distance_km=haversine_km(seller[:, 0], seller[:, 1], customer[:, 0], customer[:, 1]))
 
 
 def prior_totals(df, key):
@@ -68,33 +53,32 @@ def recent_late_rate(df):
 
 
 def add_history_features(df):
-    """Seller track record, route speed and recent platform lateness, all as known at purchase time."""
+    """Track record of the shipping route (mode + destination region) and of the customer, plus recent
+    platform lateness, all as known at order time."""
     recent = recent_late_rate(df)
-    seller = prior_totals(df, "seller_id")
-    route = prior_totals(df.assign(route=df.seller_state + ">" + df.customer_state), "route")
+    route = prior_totals(df.assign(route=df.shipping_mode + ">" + df.region), "route")
+    customer = prior_totals(df, "customer_id")
+    # Shrink towards the platform rate so a key with 1 past order is not 0% or 100% late
+    shrunk = lambda t: ((t.n_late + PRIOR_WEIGHT * recent) / (t.n + PRIOR_WEIGHT)).to_numpy()
     return df.assign(
         recent_late_rate=recent,
-        seller_n_prior=seller.n.to_numpy(),
-        # Shrink towards the platform rate so a seller with 1 past order is not 0% or 100% late
-        seller_late_rate=((seller.n_late + SELLER_PRIOR_WEIGHT * recent) / (seller.n + SELLER_PRIOR_WEIGHT)).to_numpy(),
-        route_mean_days=(route.days_sum / route.n.replace(0, np.nan)).to_numpy())
+        route_n_prior=route.n.to_numpy(), route_late_rate=shrunk(route),
+        route_mean_days=(route.days_sum / route.n.replace(0, np.nan)).to_numpy(),
+        customer_n_prior=customer.n.to_numpy(), customer_late_rate=shrunk(customer))
 
 
 def add_derived_features(df):
     """Features computed from other columns. app.py calls this again after the user edits an order."""
-    return df.assign(
-        same_state=(df.customer_state == df.seller_state).astype(int),
-        freight_ratio=df.freight / df.price.replace(0, np.nan),
-        route_slack_days=df.promised_days - df.route_mean_days)
+    return df.assign(route_slack_days=df.promised_days - df.route_mean_days)
 
 
 def build_features(path=config.DATA_DIR, extra_columns=()):
-    """(X, y) for every delivered order since config.START_DATE, sorted by purchase time.
+    """(X, y) for every shipped order since config.START_DATE, sorted by order time.
 
     `extra_columns` adds non-feature columns (e.g. for the app's form); fitted models ignore them.
     """
-    df = add_derived_features(add_history_features(add_distance(load_orders(path), load_zip_coords(path))))
-    # History is built from all orders first, so early 2017 orders still see the 2016 deliveries
+    df = add_derived_features(add_history_features(load_orders(path)))
+    # History is built from all orders first, so the first kept orders already see earlier deliveries
     df = df[df[PURCHASED] >= config.START_DATE].reset_index(drop=True)
     return df[FEATURES + list(extra_columns)], df[config.TARGET]
 
@@ -122,6 +106,11 @@ def make_preprocessor():
     return ColumnTransformer([("num", num, _plain_numeric_columns),
                               ("cyc", FunctionTransformer(encode_cyclical), _cyclical_columns),
                               ("cat", cat, make_column_selector(dtype_exclude="number"))])
+
+
+def model_pipeline(pre, *steps):
+    """Preprocess -> `steps`. No resampling: ~57% of DataCo orders are late, so the classes are near balanced."""
+    return make_pipeline(pre, *steps)
 
 
 if __name__ == "__main__":
