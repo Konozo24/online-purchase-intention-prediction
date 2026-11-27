@@ -13,9 +13,9 @@ from sklearn.model_selection import TunedThresholdClassifierCV
 from src import config
 from src.data import split
 from src.features import build_features, make_preprocessor
-from models import m1_logreg, m2_svm, m3_mlp, m4_trees
+from models import m1_ebm, m2_svm, m3_mlp, m4_trees
 
-WORKSTREAMS = {"m1": m1_logreg, "m2": m2_svm, "m3": m3_mlp, "m4": m4_trees}
+WORKSTREAMS = {"m1": m1_ebm, "m2": m2_svm, "m3": m3_mlp, "m4": m4_trees}
 
 
 def business_cost(y_true, y_pred):
@@ -27,13 +27,14 @@ def business_cost(y_true, y_pred):
 def with_tuned_threshold(model, n_rows):
     """Wrap a model so it flags 'late' at the cost-minimising threshold instead of the default 0.5.
 
-    The best cut-off depends on the late rate and on C_FN:C_FP, so it is rarely 0.5. The threshold is chosen on the latest
-    VAL_SIZE of the training rows (time order, so no future data), then the model is refit on all of them.
+    The best cut-off depends on the late rate and on C_FN:C_FP, so it is rarely 0.5. The model is fit on the older
+    rows (70% of all orders) and the threshold chosen on the latest VAL_SIZE of them (the next 15%). No refit, so the
+    threshold is applied to exactly the model it was tuned for.
     """
     cut = int(n_rows * (1 - config.VAL_SIZE))
     time_split = [(np.arange(cut), np.arange(cut, n_rows))]
     return TunedThresholdClassifierCV(model, scoring=make_scorer(business_cost, greater_is_better=False),
-                                      cv=time_split, refit=True)
+                                      cv=time_split, refit=False)
 
 
 def score(model, X, y):

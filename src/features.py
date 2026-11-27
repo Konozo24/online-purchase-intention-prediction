@@ -20,9 +20,12 @@ CYCLICAL_PERIODS = {"order_hour": 24, "order_dow": 7, "order_month": 12}
 
 FEATURES = [
     "shipping_mode", "payment_type", "market", "region", "segment", "category", "department",
-    "promised_days", "n_items", "quantity", "sales", "discount_rate",
+    # promised_days is not a feature: DataCo fixes it per shipping mode (0/1/2/4 days), so it duplicates shipping_mode.
+    # It is still used to compute route_slack_days.
+    "n_items", "quantity", "sales", "discount_rate",
     "route_n_prior", "route_late_rate", "route_mean_days", "route_slack_days",
     "customer_n_prior", "customer_late_rate", "recent_late_rate",
+    "mode_late_rate", "region_late_rate", "product_late_rate",
     "order_hour", "order_dow", "order_month",
 ]
 
@@ -60,7 +63,11 @@ def add_history_features(df):
     customer = prior_totals(df, "customer_id")
     # Shrink towards the platform rate so a key with 1 past order is not 0% or 100% late
     shrunk = lambda t: ((t.n_late + PRIOR_WEIGHT * recent) / (t.n + PRIOR_WEIGHT)).to_numpy()
+    # Time-ordered target encoding: only outcomes known before the purchase, so no out-of-fold scheme is needed
+    rates = {f"{k}_late_rate": shrunk(prior_totals(df, col))
+             for k, col in [("mode", "shipping_mode"), ("region", "region"), ("product", "product")]}
     return df.assign(
+        **rates,
         recent_late_rate=recent,
         route_n_prior=route.n.to_numpy(), route_late_rate=shrunk(route),
         route_mean_days=(route.days_sum / route.n.replace(0, np.nan)).to_numpy(),

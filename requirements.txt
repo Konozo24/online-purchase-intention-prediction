@@ -3,4 +3,4 @@ scikit-learn
 joblib
 streamlit
 pytest
-imbalanced-learn
+interpret-core

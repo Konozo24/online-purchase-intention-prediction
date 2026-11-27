@@ -10,14 +10,15 @@ from src.data import split
 from src.features import add_derived_features, build_features
 
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-ROUTE_COLS = ["route_n_prior", "route_late_rate", "route_mean_days"]
+# Track records keyed by shipping mode and/or region: looked up again when the user edits either one
+ROUTE_COLS = ["route_n_prior", "route_late_rate", "route_mean_days", "mode_late_rate", "region_late_rate"]
 
 st.set_page_config(page_title="Late delivery risk", page_icon=":material/local_shipping:", layout="wide")
 
 
 @st.cache_data(show_spinner="Loading orders...")
 def load_orders():
-    X, y = build_features()
+    X, y = build_features(extra_columns=["promised_days"])  # not a model feature, but the form shows it per mode
     _, X_test, _, y_test = split(X, y)
     X_test, y_test = X_test.reset_index(drop=True), y_test.reset_index(drop=True)
     # Latest known track record of each shipping mode + region, so editing either one moves the route features too
@@ -59,7 +60,7 @@ if "idx" not in st.session_state:
     load_random_order()
 
 with st.sidebar:
-    name = st.selectbox("Model", saved, index=saved.index("m1_tuned") if "m1_tuned" in saved else 0)
+    name = st.selectbox("Model", saved, index=saved.index("m1_base") if "m1_base" in saved else 0)
     model = load_model(name)
     # Start at the cost-tuned threshold from train.py; older saved models without one fall back to 0.5
     tuned = getattr(model, "best_threshold_", 0.5)

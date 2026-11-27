@@ -31,6 +31,7 @@ def load_orders(path=config.DATA_DIR):
         shipping_mode=("Shipping Mode", "first"), payment_type=("Type", "first"),
         market=("Market", "first"), region=("Order Region", "first"), segment=("Customer Segment", "first"),
         category=("Category Name", "first"), department=("Department Name", "first"),
+        product=("Product Name", "first"),
         n_items=("Order Item Id", "count"), quantity=("Order Item Quantity", "sum"),
         sales=("Sales", "sum"), discount_rate=("Order Item Discount Rate", "mean"),
     ).sort_values(PURCHASED, kind="stable").reset_index(drop=True)

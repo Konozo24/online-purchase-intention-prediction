@@ -13,7 +13,7 @@ def test_all_models_fit_and_score():
     X["cat"] = rng.choice(["x", "y", "z"], n)
     y = pd.Series((X.a + rng.normal(scale=0.5, size=n) > 1.0).astype(int))  # ~15% positives, like the real late rate
     res = run(X[:240], X[240:], y[:240], y[240:])
-    assert len(res) == 13 and res.auc.notna().all()  # no quality bar: early-stopped MLP is noise on 240 rows
+    assert len(res) == 14 and res.auc.notna().all()  # no quality bar: early-stopped MLP is noise on 240 rows
 
 
 def test_split_is_chronological():
@@ -37,7 +37,8 @@ def test_history_only_counts_orders_delivered_before_purchase():
 
 def test_features_are_complete_and_in_range():
     X, _ = build_features()
-    for rate in ["route_late_rate", "customer_late_rate", "recent_late_rate"]:
+    for rate in ["route_late_rate", "customer_late_rate", "recent_late_rate", "mode_late_rate", "region_late_rate",
+                 "product_late_rate"]:
         assert X[rate].between(0, 1).all()
     assert X.route_mean_days.notna().mean() > 0.95
     assert X.category.notna().all() and X.shipping_mode.notna().all()
