@@ -3,4 +3,3 @@ scikit-learn
 joblib
 streamlit
 pytest
-interpret-core

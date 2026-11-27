@@ -14,7 +14,7 @@ def test_all_models_fit_and_score():
     X["cat"] = rng.choice(["x", "y", "z"], n)
     y = pd.Series((X.a + rng.normal(scale=0.5, size=n) > 1.0).astype(int))  # ~15% positives, like the buyer rate
     res = run(X[:240], X[240:], y[:240], y[240:])
-    assert len(res) == 14 and res.auc.notna().all()  # no quality bar: early-stopped MLP is noise on 240 rows
+    assert len(res) == 13 and res.auc.notna().all()  # no quality bar: early-stopped MLP is noise on 240 rows
 
 
 def test_features_are_complete_and_split_is_stratified():

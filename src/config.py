@@ -1,12 +1,12 @@
 from pathlib import Path
 
-DATA_DIR = Path("data/raw")  # online_shoppers.csv
+RAW_CSV = Path("data/raw/online_shoppers.csv")  # 1M simulated sessions, one shared copy
 FEATURES_CSV = Path("data/processed/features.csv")  # final feature set written by `python -m src.features`
 SAVED_DIR = Path("models/saved")  # fitted pipelines written by src/train.py, read by app.py
 TARGET = "Revenue"  # 1 = the session ended in a purchase
 SEED = 42
-# The 1M simulated sessions are far more than the models need (AUC is ~0.97 on a 300k sample) and RBF SVM / EBM
-# tuning would take hours on all of them.
+# The 1M simulated sessions are far more than the models need (AUC is ~0.97 on a 300k sample) and RBF SVM / kNN
+# would take hours on all of them.
 SAMPLE_ROWS = 200_000
 # Random stratified 70 / 15 / 15: there is no date (only Month, no year), so a time split is impossible.
 TEST_SIZE = 0.15  # share of all sessions

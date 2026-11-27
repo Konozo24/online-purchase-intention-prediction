@@ -12,9 +12,9 @@ from sklearn.model_selection import StratifiedShuffleSplit, TunedThresholdClassi
 from src import config
 from src.data import split
 from src.features import build_features, make_preprocessor
-from models import m1_ebm, m2_svm, m3_mlp, m4_trees
+from models import m1_knn, m2_svm, m3_mlp, m4_trees
 
-WORKSTREAMS = {"m1": m1_ebm, "m2": m2_svm, "m3": m3_mlp, "m4": m4_trees}
+WORKSTREAMS = {"m1": m1_knn, "m2": m2_svm, "m3": m3_mlp, "m4": m4_trees}
 
 
 def business_cost(y_true, y_pred):
@@ -26,7 +26,8 @@ def business_cost(y_true, y_pred):
 def with_tuned_threshold(model):
     """Wrap a model so it flags 'buyer' at the cost-minimising threshold instead of the default 0.5.
 
-    The best cut-off depends on the buyer rate and on C_FN:C_FP, so it is rarely 0.5. The model is fit on 70% of all
+    The best cut-off depends on the buyer rate and on C_FN:C_FP, so it is rarely 0.5. This is also how the ~15%
+    buyer rate is handled: no resampling or class weights, which would distort the predicted probabilities. The model is fit on 70% of all
     sessions and the threshold chosen on a stratified VAL_SIZE of the training rows (15% of all sessions). No refit, so
     the threshold is applied to exactly the model it was tuned for.
     """
