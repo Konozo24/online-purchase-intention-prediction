@@ -1,0 +1,10 @@
+# PEP 8 style checks. Run: ruff check
+# PEP 8 suggests 79-character lines but lets a team agree on a longer limit; this project uses 120.
+line-length = 120
+
+[lint]
+select = ["E", "W", "F"]  # pycodestyle errors and warnings (PEP 8) + pyflakes (unused imports, undefined names)
+
+[lint.per-file-ignores]
+# Notebooks must change to the project folder before they can import src/, so their imports cannot all come first
+"notebooks/*.ipynb" = ["E402"]

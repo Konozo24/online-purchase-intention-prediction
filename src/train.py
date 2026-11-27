@@ -6,14 +6,23 @@
 
 Each run updates only its own rows in results.csv, so members can train their models separately.
 """
+
 import argparse
 import time
 from pathlib import Path
 
 import joblib
 import pandas as pd
-from sklearn.metrics import (accuracy_score, average_precision_score, confusion_matrix, f1_score, make_scorer,
-                             precision_score, recall_score, roc_auc_score)
+from sklearn.metrics import (
+    accuracy_score,
+    average_precision_score,
+    confusion_matrix,
+    f1_score,
+    make_scorer,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
 from sklearn.model_selection import StratifiedShuffleSplit, TunedThresholdClassifierCV, train_test_split
 
 from src import config
@@ -34,22 +43,29 @@ def with_tuned_threshold(model):
     """Wrap a model so it flags 'buyer' at the cost-minimising threshold instead of the default 0.5.
 
     The best cut-off depends on the buyer rate and on C_FN:C_FP, so it is rarely 0.5. This is also how the ~15%
-    buyer rate is handled: no resampling or class weights, which would distort the predicted probabilities. The model is fit on 70% of all
-    sessions and the threshold chosen on a stratified VAL_SIZE of the training rows (15% of all sessions). No refit, so
-    the threshold is applied to exactly the model it was tuned for.
+    buyer rate is handled: no resampling or class weights, which would distort the predicted probabilities.
+    The model is fit on 70% of all sessions and the threshold chosen on a stratified VAL_SIZE of the training rows
+    (15% of all sessions). No refit, so the threshold is applied to exactly the model it was tuned for.
     """
     val_split = StratifiedShuffleSplit(1, test_size=config.VAL_SIZE, random_state=config.SEED)
-    return TunedThresholdClassifierCV(model, scoring=make_scorer(business_cost, greater_is_better=False),
-                                      cv=val_split, refit=False)
+    return TunedThresholdClassifierCV(
+        model, scoring=make_scorer(business_cost, greater_is_better=False), cv=val_split, refit=False
+    )
 
 
 def score(model, X, y):
     pred = model.predict(X)
     s = model.predict_proba(X)[:, 1] if hasattr(model, "predict_proba") else model.decision_function(X)
-    return {"acc": accuracy_score(y, pred), "precision": precision_score(y, pred, zero_division=0),
-            "recall": recall_score(y, pred), "f1": f1_score(y, pred), "auc": roc_auc_score(y, s),
-            "pr_auc": average_precision_score(y, s), "cost": business_cost(y, pred),
-            "threshold": model.best_threshold_}
+    return {
+        "acc": accuracy_score(y, pred),
+        "precision": precision_score(y, pred, zero_division=0),
+        "recall": recall_score(y, pred),
+        "f1": f1_score(y, pred),
+        "auc": roc_auc_score(y, s),
+        "pr_auc": average_precision_score(y, s),
+        "cost": business_cost(y, pred),
+        "threshold": model.best_threshold_,
+    }
 
 
 def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None, tier=None):
@@ -87,6 +103,7 @@ def save_results(res, path=config.RESULTS_CSV):
 if __name__ == "__main__":
     # Use the importable module's run(), so saved models reference src.train.business_cost and app.py can load them
     from src.train import run, save_results
+
     parser = argparse.ArgumentParser(description="Train models and record their test scores in results.csv.")
     parser.add_argument("workstream", nargs="?", choices=WORKSTREAMS, help="train one workstream only")
     parser.add_argument("tier", nargs="?", help="train one tier only, e.g. base, tuned, ensemble")

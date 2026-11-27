@@ -3,6 +3,7 @@
 Every feature is a summary of the whole session, so predictions are made when the session ends
 (e.g. to choose who gets a retargeting ad), not while the visitor is still browsing.
 """
+
 import pandas as pd
 from sklearn.compose import ColumnTransformer, make_column_selector
 from sklearn.impute import SimpleImputer
@@ -15,13 +16,29 @@ from src.data import load_sessions
 # Not used: OperatingSystems, Browser, Region and TrafficType are anonymous codes whose purchase rates all sit near
 # the overall rate (notebooks/eda.ipynb, section 6). One-hot encoded they add ~45 noise columns.
 RAW_FEATURES = [
-    "Administrative", "Administrative_Duration", "Informational", "Informational_Duration",
-    "ProductRelated", "ProductRelated_Duration", "BounceRates", "ExitRates", "PageValues", "SpecialDay",
-    "Weekend", "Month", "VisitorType",
+    "Administrative",
+    "Administrative_Duration",
+    "Informational",
+    "Informational_Duration",
+    "ProductRelated",
+    "ProductRelated_Duration",
+    "BounceRates",
+    "ExitRates",
+    "PageValues",
+    "SpecialDay",
+    "Weekend",
+    "Month",
+    "VisitorType",
 ]
 # Engineered: combinations of several columns of the same session
-DERIVED = ["total_pages", "total_duration", "avg_time_per_product_page", "product_page_ratio", "exit_bounce_gap",
-           "engagement_score"]
+DERIVED = [
+    "total_pages",
+    "total_duration",
+    "avg_time_per_product_page",
+    "product_page_ratio",
+    "exit_bounce_gap",
+    "engagement_score",
+]
 FEATURES = RAW_FEATURES + DERIVED
 
 
@@ -35,7 +52,8 @@ def add_derived_features(df):
         avg_time_per_product_page=df.ProductRelated_Duration / (df.ProductRelated + 1),
         product_page_ratio=df.ProductRelated / (pages + 1),
         exit_bounce_gap=df.ExitRates - df.BounceRates,  # large = explored several pages before leaving
-        engagement_score=df.ProductRelated * df.ProductRelated_Duration / (df.BounceRates + 1))
+        engagement_score=df.ProductRelated * df.ProductRelated_Duration / (df.BounceRates + 1),
+    )
 
 
 def build_from_raw():
@@ -70,8 +88,12 @@ def make_preprocessor():
         SimpleImputer(strategy="most_frequent"),
         OneHotEncoder(handle_unknown="ignore", min_frequency=20, sparse_output=False),
     )
-    return ColumnTransformer([("num", num, make_column_selector(dtype_include="number")),
-                              ("cat", cat, make_column_selector(dtype_exclude="number"))])
+    return ColumnTransformer(
+        [
+            ("num", num, make_column_selector(dtype_include="number")),
+            ("cat", cat, make_column_selector(dtype_exclude="number")),
+        ]
+    )
 
 
 if __name__ == "__main__":
