@@ -1,4 +1,4 @@
-from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import RandomizedSearchCV
 from sklearn.pipeline import make_pipeline
 from sklearn.tree import DecisionTreeClassifier
@@ -16,10 +16,17 @@ def build(pre):
          "decisiontreeclassifier__criterion": ["gini", "entropy"],
          "decisiontreeclassifier__ccp_alpha": [0, 1e-5, 1e-4, 1e-3]},
         n_iter=20, cv=3, scoring="average_precision", random_state=s)
+    # Bagging ensemble: 200 trees, each on a bootstrap sample and a random subset of features per split, averaged.
+    # Tuned over the same kind of settings as the single tree, plus how many features each split may try.
+    forest = RandomizedSearchCV(
+        make_pipeline(pre, RandomForestClassifier(n_estimators=200, n_jobs=-1, random_state=s)),
+        {"randomforestclassifier__max_depth": [8, 12, 16, None],
+         "randomforestclassifier__min_samples_leaf": [1, 5, 20, 50],
+         "randomforestclassifier__max_features": ["sqrt", 0.3, 0.5]},
+        n_iter=8, cv=3, scoring="average_precision", random_state=s)
     return {
         # Default tree grows until every leaf is pure, so it memorises the training sessions
         "base": make_pipeline(pre, DecisionTreeClassifier(random_state=s)),
         "tuned": tuned,
-        # Boosting ensemble: each new tree corrects the mistakes of the trees before it
-        "ensemble": make_pipeline(pre, HistGradientBoostingClassifier(random_state=s)),
+        "ensemble": forest,
     }
