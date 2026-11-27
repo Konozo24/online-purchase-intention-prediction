@@ -1,5 +1,12 @@
-"""Fit every model on the same split and print one results table. Usage: python -m src.train [m1|m2|m3|m4]"""
-import sys
+"""Fit models on the same split, save them and record their test scores in results.csv.
+
+    python -m src.train                 every model of every workstream
+    python -m src.train m1              all tiers of one workstream
+    python -m src.train m4 ensemble     one tier only
+
+Each run updates only its own rows in results.csv, so members can train their models separately.
+"""
+import argparse
 import time
 from pathlib import Path
 
@@ -45,29 +52,47 @@ def score(model, X, y):
             "threshold": model.best_threshold_}
 
 
-def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None):
+def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None, tier=None):
+    """Fit and score the models of workstream `only` (all if None), optionally just one `tier`."""
     rows = []
     for ws, mod in WORKSTREAMS.items():
         if only and ws != only:
             continue
+        models = mod.build(make_preprocessor())
+        if tier and tier not in models:
+            raise SystemExit(f"{ws} has no '{tier}' tier. Choose from: {', '.join(models)}")
         Xw, yw = X_tr, y_tr
         cap = getattr(mod, "MAX_ROWS", None)
         if cap and len(X_tr) > cap:
             Xw, _, yw, _ = train_test_split(X_tr, y_tr, train_size=cap, stratify=y_tr, random_state=config.SEED)
-        for tier, model in mod.build(make_preprocessor()).items():
+        for name, model in models.items():
+            if tier and name != tier:
+                continue
             t = time.time()
             model = with_tuned_threshold(model).fit(Xw, yw)
             if save_dir:
-                joblib.dump(model, Path(save_dir) / f"{ws}_{tier}.joblib")  # the Streamlit app loads these
-            rows.append({"model": f"{ws}_{tier}", **score(model, X_te, y_te), "fit_s": time.time() - t})
+                joblib.dump(model, Path(save_dir) / f"{ws}_{name}.joblib")  # the Streamlit app loads these
+            rows.append({"model": f"{ws}_{name}", **score(model, X_te, y_te), "fit_s": time.time() - t})
             print(rows[-1], flush=True)
     return pd.DataFrame(rows).set_index("model").round(4)
 
 
+def save_results(res, path=config.RESULTS_CSV):
+    """Replace this run's rows in the shared results table and keep everyone else's."""
+    if path.exists():
+        res = pd.concat([pd.read_csv(path, index_col="model").drop(res.index, errors="ignore"), res])
+    res.sort_index().to_csv(path)
+
+
 if __name__ == "__main__":
     # Use the importable module's run(), so saved models reference src.train.business_cost and app.py can load them
-    from src.train import run
+    from src.train import run, save_results
+    parser = argparse.ArgumentParser(description="Train models and record their test scores in results.csv.")
+    parser.add_argument("workstream", nargs="?", choices=WORKSTREAMS, help="train one workstream only")
+    parser.add_argument("tier", nargs="?", help="train one tier only, e.g. base, tuned, ensemble")
+    args = parser.parse_args()
     config.SAVED_DIR.mkdir(parents=True, exist_ok=True)
-    res = run(*split(*build_features()), only=sys.argv[1] if len(sys.argv) > 1 else None, save_dir=config.SAVED_DIR)
+    res = run(*split(*build_features()), only=args.workstream, tier=args.tier, save_dir=config.SAVED_DIR)
     print(res)
-    res.to_csv("results.csv")
+    save_results(res)
+    print(f"Updated {config.RESULTS_CSV}")

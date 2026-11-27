@@ -3,6 +3,7 @@ from pathlib import Path
 RAW_CSV = Path("data/raw/online_shoppers.csv.gz")  # 1M simulated sessions, gzipped to fit under GitHub's 100 MB limit
 FEATURES_CSV = Path("data/processed/features.csv")  # final feature set written by `python -m src.features`
 SAVED_DIR = Path("models/saved")  # fitted pipelines written by src/train.py, read by app.py
+RESULTS_CSV = Path("results.csv")  # test scores of every trained model, one row each, updated by src/train.py
 TARGET = "Revenue"  # 1 = the session ended in a purchase
 SEED = 42
 # The 1M simulated sessions are far more than the models need (AUC is ~0.97 on a 300k sample) and RBF SVM / kNN
