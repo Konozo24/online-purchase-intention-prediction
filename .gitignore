@@ -1,4 +1,5 @@
-
+# The 149 MB original CSV is over GitHub's limit; the gzipped copy is committed instead
+data/raw/*.csv
 __pycache__/
 results.csv
 models/saved/

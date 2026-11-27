@@ -1,6 +1,6 @@
 from pathlib import Path
 
-RAW_CSV = Path("data/raw/online_shoppers.csv")  # 1M simulated sessions, one shared copy
+RAW_CSV = Path("data/raw/online_shoppers.csv.gz")  # 1M simulated sessions, gzipped to fit under GitHub's 100 MB limit
 FEATURES_CSV = Path("data/processed/features.csv")  # final feature set written by `python -m src.features`
 SAVED_DIR = Path("models/saved")  # fitted pipelines written by src/train.py, read by app.py
 TARGET = "Revenue"  # 1 = the session ended in a purchase
