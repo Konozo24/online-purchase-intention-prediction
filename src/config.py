@@ -1,19 +1,21 @@
 from pathlib import Path
 
-DATA_DIR = Path("data/raw")  # DataCoSupplyChainDataset.csv
+DATA_DIR = Path("data/raw")  # online_shoppers.csv
 FEATURES_CSV = Path("data/processed/features.csv")  # final feature set written by `python -m src.features`
 SAVED_DIR = Path("models/saved")  # fitted pipelines written by src/train.py, read by app.py
-TARGET = "late"  # real shipping days > scheduled shipping days (DataCo's Late_delivery_risk)
-START_DATE = "2015-03-01"  # Jan-Feb 2015 only warm up the history features
+TARGET = "Revenue"  # 1 = the session ended in a purchase
 SEED = 42
-# Chronological 70 / 15 / 15: train on the oldest orders, tune the threshold on the next 15%, test on the newest 15%
-TEST_SIZE = 0.15  # share of all orders
-VAL_SIZE = 0.15 / (1 - TEST_SIZE)  # 15% of all orders, expressed as a share of the 85% that is not test
+# The 1M simulated sessions are far more than the models need (AUC is ~0.97 on a 300k sample) and RBF SVM / EBM
+# tuning would take hours on all of them.
+SAMPLE_ROWS = 200_000
+# Random stratified 70 / 15 / 15: there is no date (only Month, no year), so a time split is impossible.
+TEST_SIZE = 0.15  # share of all sessions
+VAL_SIZE = 0.15 / (1 - TEST_SIZE)  # 15% of all sessions, expressed as a share of the 85% that is not test
 # shortcut: RBF SVC is O(n^2); cap M2 train rows, raise if you have time/RAM
 SVM_MAX_ROWS = 20_000
 
-# Each model's decision threshold is tuned to minimise C_FN * missed_late + C_FP * false_alarms on the validation
-# block. ~57% of DataCo orders are late, so a 5:1 ratio made "flag every order" the best answer; 1:1 is a stated
-# assumption, not a fact.
-C_FN = 1  # cost of a late order we failed to flag
-C_FP = 1  # cost of flagging an order that arrives on time
+# Each model's decision threshold is tuned to minimise C_FN * missed_buyers + C_FP * false_alarms on the validation
+# set. Use case: sessions flagged as buyers get a retargeting ad / offer. Missing a real buyer loses a sale, a
+# wasted ad costs little, so 5:1 is a stated assumption, not a fact.
+C_FN = 5  # cost of a buyer we failed to flag
+C_FP = 1  # cost of flagging a session that does not buy
