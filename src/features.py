@@ -12,12 +12,12 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from src import config
 from src.data import load_sessions
 
-# Stored as integers, but they are IDs (browser 2 is not "twice" browser 1), so they are one-hot encoded
-CODE_COLUMNS = ["OperatingSystems", "Browser", "Region", "TrafficType"]
+# Not used: OperatingSystems, Browser, Region and TrafficType are anonymous codes whose purchase rates all sit near
+# the overall rate (notebooks/eda.ipynb, section 6). One-hot encoded they add ~45 noise columns.
 RAW_FEATURES = [
     "Administrative", "Administrative_Duration", "Informational", "Informational_Duration",
     "ProductRelated", "ProductRelated_Duration", "BounceRates", "ExitRates", "PageValues", "SpecialDay",
-    "Weekend", "Month", "VisitorType", *CODE_COLUMNS,
+    "Weekend", "Month", "VisitorType",
 ]
 # Engineered: combinations of several columns of the same session
 DERIVED = ["total_pages", "total_duration", "avg_time_per_product_page", "product_page_ratio", "exit_bounce_gap",
@@ -39,9 +39,8 @@ def add_derived_features(df):
 
 
 def build_from_raw():
-    """(X, y) built from the raw sessions file: sample, ID columns as text, engineered features."""
+    """(X, y) built from the raw sessions file: sample plus engineered features."""
     df = load_sessions()
-    df = df.assign(**{c: "c" + df[c].astype(str) for c in CODE_COLUMNS})  # text, so they are treated as categories
     return add_derived_features(df)[FEATURES], df[config.TARGET]
 
 
