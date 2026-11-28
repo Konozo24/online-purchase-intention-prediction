@@ -1,9 +1,17 @@
-from sklearn.ensemble import VotingClassifier
-from sklearn.model_selection import RandomizedSearchCV
+from optuna.distributions import FloatDistribution
+from sklearn.ensemble import BaggingClassifier
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
 
 from src import config
+from src.tuning import OptunaSearch
+
+# Network depth/width, L2 penalty (alpha) and step size; alpha and step size sampled on a log scale
+MLP_SPACE = {
+    "hidden_layer_sizes": [(64,), (128, 64), (128, 64, 32), (256, 128, 64)],
+    "alpha": FloatDistribution(1e-6, 1e-1, log=True),
+    "learning_rate_init": FloatDistribution(1e-4, 1e-2, log=True),
+}
 
 
 def mlp(seed=config.SEED, **kwargs):
@@ -12,23 +20,14 @@ def mlp(seed=config.SEED, **kwargs):
 
 
 def build(pre):
-    # Searches network depth/width, L2 penalty (alpha) and step size
-    tuned = RandomizedSearchCV(
-        make_pipeline(pre, mlp()),
-        {
-            "mlpclassifier__hidden_layer_sizes": [(64,), (128, 64), (128, 64, 32), (256, 128, 64)],
-            "mlpclassifier__alpha": [1e-5, 1e-4, 1e-3, 1e-2],
-            "mlpclassifier__learning_rate_init": [1e-3, 3e-4],
-        },
-        n_iter=6,
-        cv=3,
-        scoring="average_precision",
-        random_state=config.SEED,
+    tuned = OptunaSearch(make_pipeline(pre, mlp()), {f"mlpclassifier__{k}": v for k, v in MLP_SPACE.items()})
+    # Seed ensemble: 5 MLPs trained on all rows, differing only in their random starting weights, probabilities
+    # averaged. Written as bagging without resampling (bootstrap=False, all rows and features) so one search can
+    # tune all 5 members together.
+    seeds = BaggingClassifier(mlp(), n_estimators=5, bootstrap=False, random_state=config.SEED)
+    ensemble = OptunaSearch(
+        make_pipeline(pre, seeds),
+        {f"baggingclassifier__estimator__{k}": v for k, v in MLP_SPACE.items()},
+        n_trials=config.TUNE_TRIALS_ENSEMBLE,
     )
-    return {
-        "base": make_pipeline(pre, mlp(hidden_layer_sizes=(64,))),
-        "tuned": tuned,
-        "ensemble": make_pipeline(
-            pre, VotingClassifier([(f"s{s}", mlp(s, hidden_layer_sizes=(64,))) for s in range(5)], voting="soft")
-        ),
-    }
+    return {"base": make_pipeline(pre, mlp(hidden_layer_sizes=(64,))), "tuned": tuned, "ensemble": ensemble}

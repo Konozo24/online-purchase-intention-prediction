@@ -1,33 +1,37 @@
+from optuna.distributions import FloatDistribution
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import BaggingClassifier
 from sklearn.kernel_approximation import Nystroem
-from sklearn.model_selection import RandomizedSearchCV
 from sklearn.pipeline import make_pipeline
 from sklearn.svm import SVC, LinearSVC
 
 from src import config
+from src.tuning import OptunaSearch
 
 MAX_ROWS = config.SVM_MAX_ROWS  # train.py caps training rows for this workstream
+# C: how hard misclassified sessions are penalised; gamma: how local (wiggly) the RBF boundary is.
+# Both span several orders of magnitude, so they are sampled on a log scale.
+SVM_SPACE = {"C": FloatDistribution(0.01, 100, log=True), "gamma": FloatDistribution(1e-4, 1, log=True)}
 
 
 def build(pre):
-    # C: how hard misclassified sessions are penalised; gamma: how local (wiggly) the RBF boundary is
-    tuned = RandomizedSearchCV(
-        make_pipeline(pre, SVC(kernel="rbf")),
-        {"svc__C": [0.1, 0.3, 1, 3, 10], "svc__gamma": ["scale", 0.003, 0.01, 0.03, 0.1]},
-        n_iter=6,
-        cv=3,
-        scoring="average_precision",
-        random_state=config.SEED,
+    tuned = OptunaSearch(make_pipeline(pre, SVC(kernel="rbf")), {f"svc__{k}": v for k, v in SVM_SPACE.items()})
+    # 5 SVMs, each on a random half of the rows; calibration turns each SVM's score into a probability to average.
+    # Tuned over the same C and gamma as the single SVM.
+    bagged = make_pipeline(
+        pre,
+        BaggingClassifier(
+            CalibratedClassifierCV(SVC(), cv=3), n_estimators=5, max_samples=0.5, random_state=config.SEED
+        ),
+    )
+    ensemble = OptunaSearch(
+        bagged,
+        {f"baggingclassifier__estimator__estimator__{k}": v for k, v in SVM_SPACE.items()},
+        n_trials=config.TUNE_TRIALS_ENSEMBLE,
     )
     return {
         "base": make_pipeline(pre, SVC(kernel="rbf")),  # swap kernel="linear" for the linear variant
         "tuned": tuned,
-        "ensemble": make_pipeline(
-            pre,
-            BaggingClassifier(
-                CalibratedClassifierCV(SVC(), cv=3), n_estimators=5, max_samples=0.5, random_state=config.SEED
-            ),
-        ),
+        "ensemble": ensemble,
         "advanced": make_pipeline(pre, Nystroem(n_components=300, random_state=config.SEED), LinearSVC()),
     }

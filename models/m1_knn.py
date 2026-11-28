@@ -1,13 +1,14 @@
+from optuna.distributions import FloatDistribution, IntDistribution
 from sklearn.ensemble import BaggingClassifier
-from sklearn.model_selection import RandomizedSearchCV, StratifiedShuffleSplit
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
 
 from src import config
+from src.tuning import OptunaSearch
 
-# kNN predicts by comparing each session with every training session, so scoring a fold is the slow part.
-# Each tuning fold trains on 20% of the fit rows (~23k sessions) and is scored on 10% (~11k).
-TUNE_TRAIN, TUNE_VAL = 0.2, 0.1
+# n_neighbors: how many similar past sessions vote (3-301, sampled on a log scale);
+# weights: whether closer sessions count more
+KNN_SPACE = {"n_neighbors": IntDistribution(3, 301, log=True), "weights": ["uniform", "distance"]}
 
 
 def knn(**kwargs):
@@ -16,27 +17,18 @@ def knn(**kwargs):
 
 
 def build(pre):
-    s = config.SEED
     # Distances need comparable scales: make_preprocessor standardises numbers and one-hot encodes categories
-    # n_neighbors: how many similar past sessions vote; weights: whether closer sessions count more
-    tuned = RandomizedSearchCV(
-        make_pipeline(pre, knn()),
+    tuned = OptunaSearch(make_pipeline(pre, knn()), {f"kneighborsclassifier__{k}": v for k, v in KNN_SPACE.items()})
+    # Random subspace: 10 kNNs, each measuring distance on a random subset of the features, then averaged.
+    # Weak features blur the distances; members that skip them see clearer neighbours. Tuned over the same kNN
+    # settings as the single model, plus the share of features each member sees.
+    bagged = make_pipeline(pre, BaggingClassifier(knn(), n_estimators=10, bootstrap=False, random_state=config.SEED))
+    ensemble = OptunaSearch(
+        bagged,
         {
-            "kneighborsclassifier__n_neighbors": [5, 15, 31, 51, 101],
-            "kneighborsclassifier__weights": ["uniform", "distance"],
+            **{f"baggingclassifier__estimator__{k}": v for k, v in KNN_SPACE.items()},
+            "baggingclassifier__max_features": FloatDistribution(0.3, 1.0),
         },
-        n_iter=10,
-        cv=StratifiedShuffleSplit(3, train_size=TUNE_TRAIN, test_size=TUNE_VAL, random_state=s),
-        scoring="average_precision",
-        random_state=s,
+        n_trials=config.TUNE_TRIALS_ENSEMBLE,
     )
-    return {
-        "base": make_pipeline(pre, knn(n_neighbors=5)),
-        "tuned": tuned,
-        # Random subspace: 10 kNNs, each measuring distance on a random half of the features, then averaged.
-        # Weak features blur the distances; members that skip them see clearer neighbours.
-        "ensemble": make_pipeline(
-            pre,
-            BaggingClassifier(knn(n_neighbors=5), n_estimators=10, max_features=0.5, bootstrap=False, random_state=s),
-        ),
-    }
+    return {"base": make_pipeline(pre, knn(n_neighbors=5)), "tuned": tuned, "ensemble": ensemble}

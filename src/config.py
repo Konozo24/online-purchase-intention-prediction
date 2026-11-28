@@ -12,6 +12,11 @@ SAMPLE_ROWS = 200_000
 # Random stratified 70 / 15 / 15: there is no date (only Month, no year), so a time split is impossible.
 TEST_SIZE = 0.15  # share of all sessions
 VAL_SIZE = 0.15 / (1 - TEST_SIZE)  # 15% of all sessions, expressed as a share of the 85% that is not test
+# Equal Optuna tuning budget for every workstream (src/tuning.py): trials scored by 3-fold CV on a 30k sample.
+# Ensembles get fewer trials because each trial trains 5-10 models.
+TUNE_ROWS = 30_000
+TUNE_TRIALS = 25
+TUNE_TRIALS_ENSEMBLE = 12
 # shortcut: RBF SVC is O(n^2); cap M2 train rows, raise if you have time/RAM
 SVM_MAX_ROWS = 20_000
 
