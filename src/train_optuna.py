@@ -6,7 +6,7 @@
 
 Saved as mX_tuned_optuna / mX_ensemble_optuna, so members can compare their own tuning method (in their models/mX
 file, trained with src.train) against the same Optuna search.
-Scores go to results_optuna.csv, kept separate from the members' results.csv.
+Scores go to results/optuna_baseline.csv, next to each member's own results/mX_*.csv.
 """
 
 import argparse

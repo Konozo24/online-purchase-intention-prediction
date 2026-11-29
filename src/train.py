@@ -1,10 +1,10 @@
-"""Fit models on the same split, save them and record their test scores in results.csv.
+"""Fit models on the same split, save them and record their test scores in results/<workstream>.csv.
 
     python -m src.train                 every model of every workstream
     python -m src.train m1              all tiers of one workstream
     python -m src.train m4 ensemble     one tier only
 
-Each run updates only its own rows in results.csv, so members can train their models separately.
+Each workstream has its own CSV (results/m1_knn.csv ...) and a run only replaces the tiers it trained.
 """
 
 import argparse
@@ -100,8 +100,9 @@ def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None, tier=None, builds=None
     return pd.DataFrame(rows).set_index("model").round(4)
 
 
-def save_results(res, path=config.RESULTS_CSV):
-    """Replace this run's rows in the shared results table and keep everyone else's."""
+def save_results(res, path):
+    """Replace this run's rows in the CSV at `path` and keep the rest (e.g. tiers not retrained)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         res = pd.concat([pd.read_csv(path, index_col="model").drop(res.index, errors="ignore"), res])
     res.sort_index().to_csv(path)
@@ -111,12 +112,14 @@ if __name__ == "__main__":
     # Use the importable module's run(), so saved models reference src.train.business_cost and app.py can load them
     from src.train import run, save_results
 
-    parser = argparse.ArgumentParser(description="Train models and record their test scores in results.csv.")
+    parser = argparse.ArgumentParser(description="Train models and record their test scores in results/.")
     parser.add_argument("workstream", nargs="?", choices=WORKSTREAMS, help="train one workstream only")
     parser.add_argument("tier", nargs="?", help="train one tier only, e.g. base, tuned, ensemble")
     args = parser.parse_args()
     config.SAVED_DIR.mkdir(parents=True, exist_ok=True)
     res = run(*split(*build_features()), only=args.workstream, tier=args.tier, save_dir=config.SAVED_DIR)
     print(res)
-    save_results(res)
-    print(f"Updated {config.RESULTS_CSV}")
+    for ws, rows in res.groupby(res.index.str.split("_").str[0]):
+        path = config.RESULTS_DIR / f"{WORKSTREAMS[ws].__name__.split('.')[-1]}.csv"  # e.g. results/m1_knn.csv
+        save_results(rows, path)
+        print(f"Updated {path}")
