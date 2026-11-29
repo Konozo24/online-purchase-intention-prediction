@@ -2,8 +2,10 @@ from optuna.distributions import FloatDistribution
 from sklearn.ensemble import BaggingClassifier
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from src import config
+from src.features import make_preprocessor
 from src.tuning import OptunaSearch
 
 # Network depth/width, L2 penalty (alpha) and step size; alpha and step size sampled on a log scale
@@ -19,7 +21,8 @@ def mlp(seed=config.SEED, **kwargs):
     return MLPClassifier(max_iter=200, early_stopping=True, random_state=seed, **kwargs)
 
 
-def build(pre):
+def build():
+    pre = make_preprocessor(StandardScaler())  # gradient descent trains better on similar scales
     tuned = OptunaSearch(make_pipeline(pre, mlp()), {f"mlpclassifier__{k}": v for k, v in MLP_SPACE.items()})
     # Seed ensemble: 5 MLPs trained on all rows, differing only in their random starting weights, probabilities
     # averaged. Written as bagging without resampling (bootstrap=False, all rows and features) so one search can

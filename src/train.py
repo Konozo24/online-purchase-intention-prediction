@@ -27,7 +27,7 @@ from sklearn.model_selection import StratifiedShuffleSplit, TunedThresholdClassi
 
 from src import config
 from src.data import split
-from src.features import build_features, make_preprocessor
+from src.features import build_features
 from models import m1_knn, m2_svm, m3_mlp, m4_trees
 
 WORKSTREAMS = {"m1": m1_knn, "m2": m2_svm, "m3": m3_mlp, "m4": m4_trees}
@@ -80,7 +80,7 @@ def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None, tier=None, builds=None
         if only and ws != only:
             continue
         mod = WORKSTREAMS[ws]
-        models = build(make_preprocessor())
+        models = build()
         if tier and tier not in models:
             raise SystemExit(f"{ws} has no '{tier}' tier. Choose from: {', '.join(models)}")
         Xw, yw = X_tr, y_tr

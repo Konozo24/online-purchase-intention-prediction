@@ -4,6 +4,7 @@ Random search tries settings blindly; Optuna's TPE sampler learns from earlier t
 space score well and samples there more, so it needs fewer trials to find good settings for slow models.
 """
 
+import numpy as np
 import optuna
 import pandas as pd
 from optuna.distributions import FloatDistribution, IntDistribution
@@ -24,6 +25,29 @@ def _suggest(trial, name, space):
         return trial.suggest_int(name, space.low, space.high, log=space.log)
     # Optuna only stores simple values, so pick an index (works for tuples such as hidden_layer_sizes too)
     return space[trial.suggest_categorical(name, list(range(len(space))))]
+
+
+class SampledCV:
+    """Cross-validation splitter for scikit-learn's own searches (GridSearchCV, RandomizedSearchCV ...).
+
+    Scores every candidate with 3-fold stratified CV on the same stratified sample of at most TUNE_ROWS rows (and
+    the same folds) as OptunaSearch, so other tuning methods get an equal budget. The search still refits the best
+    settings on all rows.
+    """
+
+    def __init__(self, n_splits=3):
+        self.n_splits = n_splits
+
+    def split(self, X, y, groups=None):
+        idx, y = np.arange(len(X)), np.asarray(y)
+        if len(X) > config.TUNE_ROWS:
+            idx, _ = train_test_split(idx, train_size=config.TUNE_ROWS, stratify=y, random_state=config.SEED)
+        folds = StratifiedKFold(self.n_splits, shuffle=True, random_state=config.SEED)
+        for tr, te in folds.split(idx, y[idx]):
+            yield idx[tr], idx[te]
+
+    def get_n_splits(self, X=None, y=None, groups=None):
+        return self.n_splits
 
 
 class OptunaSearch(ClassifierMixin, BaseEstimator):  # mixin first, so scikit-learn treats it as a classifier

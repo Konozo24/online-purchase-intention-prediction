@@ -8,7 +8,7 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer, make_column_selector
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder
 
 from src import config
 from src.data import load_sessions
@@ -82,8 +82,13 @@ def build_features():
     return X, y
 
 
-def make_preprocessor():
-    num = make_pipeline(SimpleImputer(strategy="median"), StandardScaler())
+def make_preprocessor(scaler):
+    """Impute and encode the features; each model file picks `scaler` for the numeric columns.
+
+    Distance- and gradient-based models (kNN, SVM, MLP) need comparable scales, e.g. StandardScaler(); trees split
+    one feature at a time, so they pass None. Imputation and one-hot encoding are the same for every model.
+    """
+    num = make_pipeline(SimpleImputer(strategy="median"), *([scaler] if scaler else []))
     cat = make_pipeline(
         SimpleImputer(strategy="most_frequent"),
         OneHotEncoder(handle_unknown="ignore", min_frequency=20, sparse_output=False),

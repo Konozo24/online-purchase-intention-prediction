@@ -13,7 +13,7 @@ Each member owns one model family and builds three tiers on the same data split.
 
 | Workstream | File | Base | Tuned | Ensemble |
 |---|---|---|---|---|
-| m1 kNN | `models/m1_knn.py` | k = 5 | tuned k, weights | random-subspace bagging of kNNs |
+| m1 kNN | `models/m1_knn.py` | k = 5 | grid search over k, weights | random-subspace bagging of kNNs (random search) |
 | m2 SVM | `models/m2_svm.py` | RBF SVC | tuned C, gamma | bagged calibrated SVCs |
 | m3 MLP | `models/m3_mlp.py` | one hidden layer (64) | tuned layers, alpha, learning rate | 5-seed MLP ensemble |
 | m4 Trees | `models/m4_trees.py` | decision tree | pruned / regularised tree | random forest |
@@ -70,7 +70,7 @@ data/
   raw/                  online_shoppers.csv.gz
   processed/            features.csv (sample + engineered features)
 models/
-  m1_knn.py ... m4_trees.py   each member's model definitions: build(pre) -> {"base", "tuned", "ensemble"}
+  m1_knn.py ... m4_trees.py   each member's model definitions: build() -> {"base", "tuned", "ensemble"}
   optuna_all.py         fixed Optuna baseline for all four families
   saved/                trained models (.joblib, git-ignored)
 notebooks/
@@ -81,7 +81,7 @@ src/
   config.py             shared paths and settings
   data.py               load and sample sessions, stratified split
   features.py           feature engineering and preprocessing pipeline
-  tuning.py             OptunaSearch (Optuna wrapped as a scikit-learn estimator)
+  tuning.py             OptunaSearch (Optuna as a scikit-learn estimator); SampledCV (same budget for other searches)
   train.py              train, threshold-tune, save and score models
   train_optuna.py       train the shared Optuna baseline
   evaluate.py           bootstrap CIs, subgroup, error and permutation-importance analysis
@@ -90,9 +90,10 @@ tests/test_smoke.py     end-to-end smoke tests
 
 ## Changing your own model
 
-1. Edit only your `models/mX_*.py`. Keep `build(pre)` returning a dict of tiers, and put each model in a
-   `make_pipeline(pre, ...)`.
-2. For a fair comparison with the baseline, tune with `scoring="average_precision"` and 3-fold CV.
+1. Edit only your `models/mX_*.py`. Keep `build()` returning a dict of tiers. Start each model with
+   `make_pipeline(pre, ...)`, where `pre = make_preprocessor(<your scaler or None>)` from `src/features.py`.
+2. For a fair comparison with the baseline, tune with `scoring="average_precision"` and `cv=SampledCV()` from
+   `src/tuning.py` (the same 30k sample and 3 folds as Optuna). See `models/m1_knn.py` for an example.
 3. Run `python -m src.train mX`, then commit your `results/mX_*.csv`.
 
 ## Development

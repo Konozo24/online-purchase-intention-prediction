@@ -12,10 +12,12 @@ from sklearn.ensemble import BaggingClassifier, RandomForestClassifier
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 
 from src import config
+from src.features import make_preprocessor
 from src.tuning import OptunaSearch
 
 
@@ -23,7 +25,8 @@ def _prefixed(prefix, space):
     return {f"{prefix}__{k}": v for k, v in space.items()}
 
 
-def build_m1(pre):
+def build_m1():
+    pre = make_preprocessor(StandardScaler())  # distances need comparable scales
     space = {"n_neighbors": IntDistribution(3, 301, log=True), "weights": ["uniform", "distance"]}
     knn = KNeighborsClassifier(n_jobs=-1)
     # Random subspace: 10 kNNs, each on a random share of the features
@@ -38,7 +41,8 @@ def build_m1(pre):
     }
 
 
-def build_m2(pre):
+def build_m2():
+    pre = make_preprocessor(StandardScaler())  # the RBF kernel is distance-based
     space = {"C": FloatDistribution(0.01, 100, log=True), "gamma": FloatDistribution(1e-4, 1, log=True)}
     # 5 calibrated SVMs, each on a random half of the rows, probabilities averaged
     bagged = BaggingClassifier(
@@ -54,7 +58,8 @@ def build_m2(pre):
     }
 
 
-def build_m3(pre):
+def build_m3():
+    pre = make_preprocessor(StandardScaler())  # gradient descent trains better on similar scales
     space = {
         "hidden_layer_sizes": [(64,), (128, 64), (128, 64, 32), (256, 128, 64)],
         "alpha": FloatDistribution(1e-6, 1e-1, log=True),
@@ -73,7 +78,8 @@ def build_m3(pre):
     }
 
 
-def build_m4(pre):
+def build_m4():
+    pre = make_preprocessor(None)  # trees need no scaling
     tree_space = {
         "max_depth": IntDistribution(3, 30),
         "min_samples_leaf": IntDistribution(1, 500, log=True),

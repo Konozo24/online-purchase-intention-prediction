@@ -4,10 +4,12 @@ from sklearn.pipeline import make_pipeline
 from sklearn.tree import DecisionTreeClassifier
 
 from src import config
+from src.features import make_preprocessor
 from src.tuning import OptunaSearch
 
 
-def build(pre):
+def build():
+    pre = make_preprocessor(None)  # no scaling: trees split one feature at a time, so scale has no effect
     s = config.SEED
     # Regularise the single tree: limit depth, require bigger leaves, prune weak branches (ccp_alpha)
     tuned = OptunaSearch(
