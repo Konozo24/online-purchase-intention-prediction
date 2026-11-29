@@ -20,6 +20,20 @@ def test_all_models_fit_and_score(monkeypatch):
     assert len(res) == 13 and res.auc.notna().all()  # no quality bar: early-stopped MLP is noise on 240 rows
 
 
+def test_optuna_baseline_fits_all_workstreams(monkeypatch):
+    from models.optuna_all import BUILDS
+
+    monkeypatch.setattr(config, "TUNE_TRIALS", 2)
+    monkeypatch.setattr(config, "TUNE_TRIALS_ENSEMBLE", 2)
+    rng = np.random.default_rng(0)
+    n = 300
+    X = pd.DataFrame({k: rng.normal(size=n) for k in "abcdefgh"})
+    X["cat"] = rng.choice(["x", "y", "z"], n)
+    y = pd.Series((X.a + rng.normal(scale=0.5, size=n) > 1.0).astype(int))
+    res = run(X[:240], X[240:], y[:240], y[240:], builds=BUILDS, suffix="_optuna")
+    assert len(res) == 8 and res.index.str.endswith("_optuna").all()
+
+
 def test_features_are_complete_and_split_is_stratified():
     X, y = build_features()
     assert list(X.columns) == FEATURES and config.TARGET not in X and len(X) == config.SAMPLE_ROWS

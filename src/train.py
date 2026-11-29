@@ -68,13 +68,19 @@ def score(model, X, y):
     }
 
 
-def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None, tier=None):
-    """Fit and score the models of workstream `only` (all if None), optionally just one `tier`."""
+def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None, tier=None, builds=None, suffix=""):
+    """Fit and score the models of workstream `only` (all if None), optionally just one `tier`.
+
+    `builds` swaps in other model definitions per workstream (e.g. the shared Optuna baseline) and `suffix` is
+    appended to their names; the row cap still comes from the workstream's own module.
+    """
+    builds = builds or {ws: mod.build for ws, mod in WORKSTREAMS.items()}
     rows = []
-    for ws, mod in WORKSTREAMS.items():
+    for ws, build in builds.items():
         if only and ws != only:
             continue
-        models = mod.build(make_preprocessor())
+        mod = WORKSTREAMS[ws]
+        models = build(make_preprocessor())
         if tier and tier not in models:
             raise SystemExit(f"{ws} has no '{tier}' tier. Choose from: {', '.join(models)}")
         Xw, yw = X_tr, y_tr
@@ -86,9 +92,10 @@ def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None, tier=None):
                 continue
             t = time.time()
             model = with_tuned_threshold(model).fit(Xw, yw)
+            label = f"{ws}_{name}{suffix}"
             if save_dir:
-                joblib.dump(model, Path(save_dir) / f"{ws}_{name}.joblib")  # the Streamlit app loads these
-            rows.append({"model": f"{ws}_{name}", **score(model, X_te, y_te), "fit_s": time.time() - t})
+                joblib.dump(model, Path(save_dir) / f"{label}.joblib")  # the Streamlit app loads these
+            rows.append({"model": label, **score(model, X_te, y_te), "fit_s": time.time() - t})
             print(rows[-1], flush=True)
     return pd.DataFrame(rows).set_index("model").round(4)
 
