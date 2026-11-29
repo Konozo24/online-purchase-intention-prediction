@@ -17,7 +17,7 @@ def test_all_models_fit_and_score(monkeypatch):
     X["cat"] = rng.choice(["x", "y", "z"], n)
     y = pd.Series((X.a + rng.normal(scale=0.5, size=n) > 1.0).astype(int))  # ~15% positives, like the buyer rate
     res = run(X[:240], X[240:], y[:240], y[240:])
-    assert len(res) == 13 and res.auc.notna().all()  # no quality bar: early-stopped MLP is noise on 240 rows
+    assert len(res) == 12 and res.auc.notna().all()  # no quality bar: early-stopped MLP is noise on 240 rows
 
 
 def test_optuna_baseline_fits_all_workstreams(monkeypatch):
@@ -50,6 +50,6 @@ def test_evaluation_writes_tables_and_charts(tmp_path, monkeypatch):
     X_tr, X_te, y_tr, y_te = split(X[:3000], y[:3000])
     run(X_tr, X_te, y_tr, y_te, save_dir=tmp_path)  # tiny models on the real features
     table = evaluate(save_dir=tmp_path, out=tmp_path / "out", n_boot=20)
-    assert len(table) == 13 and (table.pr_auc_lo <= table.pr_auc_hi).all()
+    assert len(table) == 12 and (table.pr_auc_lo <= table.pr_auc_hi).all()
     for chart in ["comparison", "pr_curves", "confusion_matrices", "importance", "subgroups", "errors"]:
         assert (tmp_path / "out" / f"{chart}.png").exists()

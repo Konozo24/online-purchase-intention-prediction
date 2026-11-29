@@ -1,9 +1,8 @@
 from optuna.distributions import FloatDistribution
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import BaggingClassifier
-from sklearn.kernel_approximation import Nystroem
 from sklearn.pipeline import make_pipeline
-from sklearn.svm import SVC, LinearSVC
+from sklearn.svm import SVC
 
 from src import config
 from src.tuning import OptunaSearch
@@ -33,5 +32,4 @@ def build(pre):
         "base": make_pipeline(pre, SVC(kernel="rbf")),  # swap kernel="linear" for the linear variant
         "tuned": tuned,
         "ensemble": ensemble,
-        "advanced": make_pipeline(pre, Nystroem(n_components=300, random_state=config.SEED), LinearSVC()),
     }
