@@ -2,5 +2,7 @@ pandas
 scikit-learn
 optuna
 joblib
+matplotlib
 streamlit
 pytest
+ruff
