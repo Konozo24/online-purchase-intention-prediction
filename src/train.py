@@ -157,6 +157,7 @@ if __name__ == "__main__":
     print(res.to_string())
 
     for ws, rows in res.groupby(res.index.str.split("_").str[0]):
-        path = config.RESULTS_DIR / f"{WORKSTREAMS[ws].__name__.split('.')[-1]}.csv"  # e.g. results/m1_knn.csv
+        filename = WORKSTREAMS[ws].__name__.split(".")[-1]
+        path = config.RESULTS_DIR / f"{filename}.csv"
         save_results(rows, path)
         print(f"Updated {path}")

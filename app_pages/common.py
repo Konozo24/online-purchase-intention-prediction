@@ -21,8 +21,15 @@ def load_data():
 
 
 @st.cache_resource(show_spinner="Loading model...", max_entries=6)
+def _load_model_cached(path, modified_time):
+    return joblib.load(path)
 def load_model(name):
-    return joblib.load(config.SAVED_DIR / f"{name}.joblib")
+    path = config.SAVED_DIR / f"{name}.joblib"
+    return _load_model_cached(
+        str(path),
+        path.stat().st_mtime_ns
+    )
+        
 
 
 def saved_models():
@@ -35,7 +42,7 @@ def model_label(name):
 
 
 @st.cache_data
-def load_results(ws):
+def load_results(ws,files):
     """Test scores of one workstream: its own tiers plus its rows of the shared Optuna baseline."""
     paths = [config.RESULTS_DIR / f"{WORKSTREAMS[ws].__name__.split('.')[-1]}.csv", config.OPTUNA_RESULTS_CSV]
     frames = [pd.read_csv(p, index_col="model") for p in paths if p.exists()]
@@ -46,3 +53,22 @@ def load_results(ws):
     order = ["base", "tuned", "ensemble", "tuned_optuna", "ensemble_optuna"]
     rank = {f"{ws}_{t}": i for i, t in enumerate(order)}
     return res.loc[sorted(res.index, key=lambda n: rank.get(n, len(order)))]
+
+def load_results(ws):
+
+    filename = (
+        WORKSTREAMS[ws]
+        .__name__
+        .split(".")[-1]
+    )
+
+    paths = [
+        config.RESULTS_DIR / f"{filename}.csv",
+        config.OPTUNA_RESULTS_CSV
+    ]
+
+    files = tuple(
+        (str(path), path.stat().st_mtime_ns)
+        for path in paths
+        if path.exists()
+    )

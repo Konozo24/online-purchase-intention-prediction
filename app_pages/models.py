@@ -8,7 +8,7 @@ import streamlit as st
 from sklearn.metrics import confusion_matrix
 
 from app_pages.common import FAMILIES, load_data, load_results, model_label
-from models import m1_knn
+from models import m1_knn, m2_svm
 from src import config
 
 SEARCHES = {"OptunaSearch": "Optuna (TPE)", "GridSearchCV": "Grid search", "RandomizedSearchCV": "Random search"}
@@ -44,6 +44,55 @@ DESCRIPTIONS = {
             columns=["Tier", "Model", "Tuning", "Settings tried"],
         ),
     },
+}
+
+
+# SVM training description
+DESCRIPTIONS["m2"] = {
+    "model": "Support Vector Machine (SVM)",
+    "scaler": "StandardScaler",
+
+    "tiers": pd.DataFrame(
+        [
+            [
+                "base",
+                "Single RBF SVM",
+                "No tuning (scikit-learn defaults)",
+                "1"
+            ],
+            [
+                "tuned",
+                "Single RBF SVM",
+                "RandomizedSearchCV: C, gamma, shrinking",
+                str(config.TUNE_TRIALS)
+            ],
+            [
+                "ensemble",
+                "Bagging of calibrated RBF SVMs",
+                "RandomizedSearchCV: C, gamma, "
+                "n_estimators, max_samples, bootstrap",
+                str(config.TUNE_TRIALS_ENSEMBLE)
+            ],
+            [
+                "tuned_optuna",
+                "Optuna-tuned SVM",
+                "Optuna hyperparameter optimization",
+                str(config.TUNE_TRIALS)
+            ],
+            [
+                "ensemble_optuna",
+                "Optuna-tuned SVM ensemble",
+                "Optuna ensemble optimization",
+                str(config.TUNE_TRIALS_ENSEMBLE)
+            ]
+        ],
+        columns=[
+            "Tier",
+            "Model",
+            "Tuning",
+            "Settings tried"
+        ]
+    )
 }
 
 
