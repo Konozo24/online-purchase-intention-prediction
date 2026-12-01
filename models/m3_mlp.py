@@ -1,38 +1,20 @@
-from optuna.distributions import FloatDistribution
 from scipy.stats import loguniform
 from sklearn.ensemble import BaggingClassifier
+from sklearn.model_selection import RandomizedSearchCV
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from src import config
 from src.features import make_preprocessor
-from src.tuning import OptunaSearch, SampledCV
-from sklearn.model_selection import GridSearchCV, RandomizedSearchCV
+from src.tuning import SampledCV
 
 # Network depth/width, L2 penalty (alpha) and step size; alpha and step size sampled on a log scale
 MLP_SPACE = {
     "hidden_layer_sizes": [(64,), (128, 64), (128, 64, 32), (256, 128, 64)],
-    "alpha": FloatDistribution(1e-6, 1e-1, log=True),
-    "learning_rate_init": FloatDistribution(1e-4, 1e-2, log=True),
-}
-
-# Random search: the same ranges, sampled blindly; scipy's loguniform is the log-scale equivalent
-RANDOM_SPACE = {
-    "hidden_layer_sizes": [(64,), (128, 64), (128, 64, 32), (256, 128, 64)],
-    "alpha": loguniform(1e-6, 1e-1),
+    "alpha": loguniform(1e-6, 1e-1), 
     "learning_rate_init": loguniform(1e-4, 1e-2),
 }
-
-# Grid search: every combination of a few values from the same ranges. 3 x 3 x 3 = 27 tries, close to the 25 of the
-# other two methods, so the grid can only afford 3 of the 4 layer shapes and 3 values per range: the coarseness of a
-# grid on a fixed budget is exactly what this comparison shows.
-GRID = {
-    "hidden_layer_sizes": [(64,), (128, 64), (128, 64, 32), (256, 128, 64)],
-    "alpha": [1e-5, 1e-3, 1e-1],
-    "learning_rate_init": [1e-4, 1e-3, 1e-2],
-}
-
 
 def mlp(seed=config.SEED, **kwargs):
     """MLP that holds back 10% of its training rows and stops once their score stops improving."""
@@ -45,29 +27,36 @@ def _prefixed(prefix, space):
 def build():
     pre = make_preprocessor(StandardScaler())  # gradient descent trains better on similar scales
     pipe = make_pipeline(pre, mlp())
-    tuned = OptunaSearch(pipe, {f"mlpclassifier__{k}": v for k, v in MLP_SPACE.items()})
-    grid = GridSearchCV(pipe, _prefixed("mlpclassifier", GRID), scoring="average_precision", cv=SampledCV())
+
     random = RandomizedSearchCV(
         pipe,
-        _prefixed("mlpclassifier", RANDOM_SPACE),
-        n_iter=config.TUNE_TRIALS,
+        _prefixed("mlpclassifier", MLP_SPACE),
+        n_iter=config.TUNE_TRIALS,  # 25, the same budget as the Optuna baseline
         scoring="average_precision",
         cv=SampledCV(),
         random_state=config.SEED,
     )
-    # Seed ensemble: 5 MLPs trained on all rows, differing only in their random starting weights, probabilities
-    # averaged. Written as bagging without resampling (bootstrap=False, all rows and features) so one search can
-    # tune all 5 members together.
+
+    # Deep (seed) ensemble: 5 MLPs trained on all rows, differing only in their random starting weights, probabilities
+    # averaged. Each MLP ends in a different local minimum and makes partly different mistakes, so the average is
+    # steadier than any one of them. Of the techniques compared (seeds, bootstrap bagging, random subspace, soft
+    # voting and stacking of different architectures) it scored highest and was the cheapest: bagging gave each
+    # member fewer unique rows without any overfitting to fix, random subspace hid PageValues from 2 of 5 members,
+    # and voting/stacking matched it at 2-7x the training time.
+    # Written as bagging without resampling (bootstrap=False, all rows and features) so one search tunes all 5
+    # members together. Random search, with the Optuna baseline's ensemble budget (12 tries).
     seeds = BaggingClassifier(mlp(), n_estimators=5, bootstrap=False, random_state=config.SEED)
-    ensemble = OptunaSearch(
+    ensemble = RandomizedSearchCV(
         make_pipeline(pre, seeds),
-        {f"baggingclassifier__estimator__{k}": v for k, v in MLP_SPACE.items()},
-        n_trials=config.TUNE_TRIALS_ENSEMBLE,
+        _prefixed("baggingclassifier__estimator", MLP_SPACE),
+        n_iter=config.TUNE_TRIALS_ENSEMBLE,
+        scoring="average_precision",
+        cv=SampledCV(),
+        random_state=config.SEED,
     )
+
     return {
         "base": make_pipeline(pre, mlp(hidden_layer_sizes=(64,))),
-        "tuned_grid": grid,
-        "tuned_random": random,
-        "tuned": tuned,
+        "tuned": random,
         "ensemble": ensemble,
     }
