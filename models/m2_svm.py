@@ -35,6 +35,7 @@ def build(scoring="average_precision"):
         make_preprocessor(StandardScaler()),
         SVC(
             kernel="rbf",
+            probability=True,
             cache_size=512,
             random_state=config.SEED
         )
@@ -48,6 +49,7 @@ def build(scoring="average_precision"):
         make_preprocessor(StandardScaler()),
         SVC(
             kernel="rbf",
+            probability=True,
             cache_size=512,
             random_state=config.SEED
         )

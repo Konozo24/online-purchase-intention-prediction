@@ -62,10 +62,7 @@ with st.sidebar:
         index=saved.index("m1_tuned") if "m1_tuned" in saved else 0,
     )
     model = load_model(name)
-    if not hasattr(model, "predict_proba"):
-        st.warning("This model gives a score, not a chance of buying. Pick another one.", icon=":material/warning:")
-        st.stop()
-    # The model's own cost-tuned cut-off from train.py, so decisions match the tested results
+    has_probability = hasattr(model, "predict_proba")
     cutoff = float(model.best_threshold_)
 
 st.title("Will this visitor buy?", anchor=False)
@@ -136,31 +133,109 @@ session = session.astype(X_test[RAW_FEATURES].dtypes.to_dict())
 # One predict call: this session as entered, plus the same session at a range of page values
 values = np.linspace(0, X_test.PageValues.quantile(0.99), 40)
 what_if = pd.concat([session, session.loc[[0] * len(values)].assign(PageValues=values)], ignore_index=True)
-probs = model.predict_proba(add_derived_features(what_if)[FEATURES])[:, 1]
-p = probs[0]
+
+# Prepare features for prediction
+X_input = add_derived_features(what_if)[FEATURES]
+
+# Support both probability and decision score
+if has_probability:
+    scores = model.predict_proba(X_input)[:, 1]
+else:
+    scores = model.decision_function(X_input)
+
+p = float(scores[0])
+
+# Use the actual trained model's prediction
+prediction = int(model.predict(X_input.iloc[[0]])[0])
+
 
 with result, st.container(border=True):
-    st.metric("Chance of buying", f"{p:.0%}")
-    st.progress(float(p))
-    if p >= cutoff:
-        st.success(
-            "Likely enough to buy that an offer is worth sending.", title="Send the offer", icon=":material/campaign:"
-        )
-    else:
-        st.info(
-            "Too unlikely to buy for an offer to pay off.",
-            title="Don't send an offer",
-            icon=":material/do_not_disturb_on:",
-        )
-    bought = y_test.iloc[st.session_state.idx]
-    st.caption(f"The real session you loaded {'**bought**' if bought else '**did not buy**'} (before any edits).")
 
-    st.subheader("What if the page value changed?", anchor=False)
-    st.line_chart(
-        pd.DataFrame({"Page value": values, "Chance of buying (%)": probs[1:] * 100}),
-        x="Page value",
-        y="Chance of buying (%)",
-        height=260,
-        alt="Chance of buying for this session across page values",
+    # Display prediction according to model type
+    if has_probability:
+        st.metric("Chance of buying", f"{p:.1%}")
+        st.progress(float(np.clip(p, 0, 1)))
+
+        st.caption(
+            f"Decision threshold: {cutoff:.4f}"
+        )
+
+    else:
+        st.metric("SVM Decision Score", f"{p:.4f}")
+
+        st.caption(
+            f"Decision threshold: {cutoff:.4f}"
+        )
+
+        st.caption(
+            "This SVM produces a decision score "
+            "instead of a purchase probability."
+        )
+
+    # Final prediction from the trained model
+    if prediction == 1:
+
+        st.success(
+            "The model predicts that this visitor will buy.",
+            title="Send the offer",
+            icon=":material/campaign:"
+        )
+
+    else:
+
+        st.info(
+            "The model predicts that this visitor will not buy.",
+            title="Don't send an offer",
+            icon=":material/do_not_disturb_on:"
+        )
+
+    # Actual result of the original session
+    bought = y_test.iloc[st.session_state.idx]
+
+    st.caption(
+        f"The real session you loaded "
+        f"{'**bought**' if bought else '**did not buy**'} "
+        f"(before any edits)."
     )
-    st.caption("Learned from past sessions: an association, not proof that a higher page value causes a sale.")
+
+    # What-if analysis
+    st.subheader(
+        "What if the page value changed?",
+        anchor=False
+    )
+
+    if has_probability:
+
+        chart_data = pd.DataFrame({
+            "Page value": values,
+            "Chance of buying (%)": scores[1:] * 100
+        })
+
+        st.line_chart(
+            chart_data,
+            x="Page value",
+            y="Chance of buying (%)",
+            height=260
+        )
+
+    else:
+
+        chart_data = pd.DataFrame({
+            "Page value": values,
+            "Decision score": scores[1:],
+            "Decision threshold": np.full(
+                len(values), cutoff
+            )
+        })
+
+        st.line_chart(
+            chart_data,
+            x="Page value",
+            y=["Decision score", "Decision threshold"],
+            height=260
+        )
+
+    st.caption(
+        "Learned from past sessions: an association, "
+        "not proof that a higher page value causes a sale."
+    )
