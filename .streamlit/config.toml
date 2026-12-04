@@ -1,0 +1,4 @@
+[theme]
+# High-contrast, colour-blind-safe chart palette (Okabe-Ito), applied to every chart in the app and to both
+# light and dark mode. The first two colours are the most distinct pair: orange = "Bought", blue = "Did not buy".
+chartCategoricalColors = ["#E69F00", "#0072B2", "#009E73", "#D55E00", "#CC79A7", "#56B4E9", "#F0E442"]
