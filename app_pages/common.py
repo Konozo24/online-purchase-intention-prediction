@@ -23,13 +23,11 @@ def load_data():
 @st.cache_resource(show_spinner="Loading model...", max_entries=6)
 def _load_model_cached(path, modified_time):
     return joblib.load(path)
+
+
 def load_model(name):
     path = config.SAVED_DIR / f"{name}.joblib"
-    return _load_model_cached(
-        str(path),
-        path.stat().st_mtime_ns
-    )
-        
+    return _load_model_cached(str(path), path.stat().st_mtime_ns)
 
 
 def saved_models():
@@ -42,7 +40,7 @@ def model_label(name):
 
 
 @st.cache_data
-def load_results(ws,files):
+def _load_results_cached(ws, files):
     """Test scores of one workstream: its own tiers plus its rows of the shared Optuna baseline."""
     paths = [config.RESULTS_DIR / f"{WORKSTREAMS[ws].__name__.split('.')[-1]}.csv", config.OPTUNA_RESULTS_CSV]
     frames = [pd.read_csv(p, index_col="model") for p in paths if p.exists()]
@@ -54,21 +52,26 @@ def load_results(ws,files):
     rank = {f"{ws}_{t}": i for i, t in enumerate(order)}
     return res.loc[sorted(res.index, key=lambda n: rank.get(n, len(order)))]
 
+
 def load_results(ws):
 
-    filename = (
-        WORKSTREAMS[ws]
-        .__name__
-        .split(".")[-1]
-    )
+    filename = WORKSTREAMS[ws].__name__.split(".")[-1]
 
-    paths = [
-        config.RESULTS_DIR / f"{filename}.csv",
-        config.OPTUNA_RESULTS_CSV
-    ]
+    paths = [config.RESULTS_DIR / f"{filename}.csv", config.OPTUNA_RESULTS_CSV]
 
-    files = tuple(
-        (str(path), path.stat().st_mtime_ns)
-        for path in paths
-        if path.exists()
-    )
+    # The files' modification times are part of the cache key, so a retrained workstream shows its new scores
+    files = tuple((str(path), path.stat().st_mtime_ns) for path in paths if path.exists())
+    return _load_results_cached(ws, files)
+
+
+def best_models():
+    """Each member's best own tier (base / tuned / ensemble, not the shared Optuna baseline), by lowest test cost
+    (5 x missed buyers + wasted offers, the project's decision metric). Only models that are saved locally."""
+    saved = set(saved_models())
+    best = []
+    for ws in WORKSTREAMS:
+        res = load_results(ws)
+        own = res[~res.index.str.endswith("_optuna") & res.index.isin(saved)] if not res.empty else res
+        if not own.empty:
+            best.append(own.cost.idxmin())
+    return best
