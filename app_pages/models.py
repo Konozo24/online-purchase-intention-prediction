@@ -145,7 +145,7 @@ with st.container(border=True):
     A[200k sessions] --> B[Split 70 / 15 / 15]
     B --> C[Fill gaps: median / most frequent]
     C --> D[{desc["scaler"]} + one-hot encoding]
-    D --> E[{desc["model"]}]
+    D --> E["{desc["model"]}"]
     E --> F[Pick the cut-off that minimises\\n{config.C_FN} x missed buyers + {config.C_FP} x wasted offers]
     F --> G[Score on the test set]""",
             alt=f"Training pipeline of the {desc['model']} models",
