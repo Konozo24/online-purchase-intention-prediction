@@ -13,7 +13,7 @@ Each member owns one model family and builds three tiers on the same data split.
 
 | Workstream | File | Base | Tuned | Ensemble |
 |---|---|---|---|---|
-| m1 kNN | `models/m1_knn.py` | k = 5 | grid search over k, weights | random-subspace bagging of kNNs (random search) |
+| m1 kNN | `models/m1_knn.py` | k = 5 | random search over k, weights | random-subspace bagging of kNNs (random search) |
 | m2 SVM | `models/m2_svm.py` | RBF SVC | tuned C, gamma | bagged calibrated SVCs |
 | m3 MLP | `models/m3_mlp.py` | one hidden layer (64) | tuned layers, alpha, learning rate | 5-seed MLP ensemble |
 | m4 Trees | `models/m4_trees.py` | decision tree | pruned / regularised tree | random forest |
