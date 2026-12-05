@@ -391,6 +391,9 @@ if view == "Performance":
 
             # Cost at 200 cut-offs spread over the score range (quantiles, so kNN's few distinct scores are covered)
             cuts = np.unique(np.append(np.quantile(s, np.linspace(0, 1, 201)), cut))
+            cuts = cuts[
+                (cuts > s.min()) | (cuts == cut)
+            ]  # the lowest score means "offer to everyone": its huge cost squashes the chart
             missed = np.array([(y & (s < c)).sum() for c in cuts]) * config.C_FN
             wasted = np.array([(~y & (s >= c)).sum() for c in cuts]) * config.C_FP
             best = cuts[np.argmin(missed + wasted)]
@@ -402,18 +405,35 @@ if view == "Performance":
                     f"{config.C_FP} x wasted offers": wasted,
                 }
             ).melt("Cut-off", var_name="Part", value_name="Cost")
-            marks = pd.DataFrame({"Cut-off": [cut, best], "Label": ["chosen on validation", "best on test"]})
+            marks = pd.DataFrame(
+                {
+                    "Cut-off": [cut, best],
+                    "Label": ["Used (chosen on validation)", "Best on test"],
+                }
+            )
+            # SVM scores are distances with no fixed range (here -14 to 40): zoom on the valley, where the total
+            # cost is within twice its lowest, so the trade-off around the cut-off is readable
+            scale, y_scale = alt.Scale(), alt.Scale()
+            if s.min() < 0 or s.max() > 1:
+                valley = cuts[missed + wasted <= 2 * (missed + wasted).min()]
+                lo, hi = min(valley.min(), cut, best), max(valley.max(), cut, best)
+                scale = alt.Scale(domain=[lo, hi], nice=False)
+                y_scale = alt.Scale(domain=[0, (missed + wasted)[(cuts >= lo) & (cuts <= hi)].max()])
             st.altair_chart(
                 alt.Chart(curve, title="Cost at every cut-off")
-                .mark_line(interpolate="step-before", strokeWidth=2.5)  # between two scores, predictions match the next
+                .mark_line(
+                    interpolate="step-before", strokeWidth=2.5, clip=True
+                )  # between two scores, predictions match the next
                 .encode(
-                    x=alt.X("Cut-off:Q"),
-                    y=alt.Y("Cost:Q"),
+                    x=alt.X("Cut-off:Q", scale=scale),
+                    y=alt.Y("Cost:Q", scale=y_scale),
                     color=alt.Color("Part:N", title=None),
                     tooltip=[alt.Tooltip("Cut-off:Q", format=".3f"), "Part", alt.Tooltip("Cost:Q", format=",")],
                 )
+                + alt.Chart(marks).mark_rule(strokeDash=[4, 4], strokeWidth=1.5).encode(x="Cut-off:Q")
+                # Wide invisible copy of each line, so its tooltip is easy to hover
                 + alt.Chart(marks)
-                .mark_rule(strokeDash=[4, 4])
+                .mark_rule(strokeWidth=12, opacity=0)
                 .encode(x="Cut-off:Q", tooltip=["Label", alt.Tooltip("Cut-off:Q", format=".3f")]),
                 alt=f"Test cost of {model_label(pick)} at every cut-off, split into missed buyers and wasted offers",
             )
@@ -429,10 +449,17 @@ if view == "Performance":
                     delta_color="inverse",
                     border=True,
                 )
+            n_scores = len(np.unique(s))
+            steps = (
+                f" This model gives only {n_scores} different scores (e.g. k neighbours vote in steps of 1/k), "
+                "so the cost jumps between them instead of changing smoothly."
+                if n_scores <= 20
+                else ""
+            )
             st.caption(
                 "Lowering the cut-off sends more offers: fewer missed buyers but more wasted offers. The cut-off is "
                 "picked on the validation set, so a small gap to the test-set best means the choice carries over to "
-                "new sessions."
+                "new sessions." + steps
             )
 
             pred = s >= cut  # same rule the threshold wrapper uses in predict()
@@ -445,13 +472,23 @@ if view == "Performance":
                 ]
             )
             base = alt.Chart(cells).encode(
-                x=alt.X("Predicted:N", sort=["No offer", "Offer"]), y=alt.Y("Actual:N", sort=["Did not buy", "Bought"])
+                x=alt.X(
+                    "Predicted:N",
+                    title="Model's decision",
+                    sort=["No offer", "Offer"],
+                    axis=alt.Axis(orient="top", labelAngle=0, labelFontSize=13),
+                ),
+                y=alt.Y("Actual:N", title="Actually", sort=["Did not buy", "Bought"], axis=alt.Axis(labelFontSize=13)),
             )
             st.altair_chart(
                 (
-                    base.mark_rect().encode(color=alt.Color("Sessions:Q", legend=None))
-                    + base.mark_text(fontSize=16).encode(text=alt.Text("Sessions:Q", format=","))
-                ).properties(height=260),
+                    base.mark_rect().encode(color=alt.Color("Sessions:Q", legend=None, scale=alt.Scale(scheme="blues")))
+                    + base.mark_text(fontSize=16, fontWeight="bold").encode(
+                        text=alt.Text("Sessions:Q", format=","),
+                        # white on the dark (large) cells, black on the light ones
+                        color=alt.condition(alt.datum.Share > 0.3, alt.value("white"), alt.value("black")),
+                    )
+                ).properties(height=220),
                 alt=f"Confusion matrix of {model_label(pick)} on the test set",
             )
             tn, fp, fn, tp = cm.ravel()
@@ -584,54 +621,87 @@ if view == "Tuning":
             )
             tuned = searched.get(f"{ws}_tuned")
             if ws == "m1" and tuned:
+                # One line per weighting, sorted by k, so the rise-peak-fall shape is visible; star = chosen setting
+                tried = tuned["table"].sort_values("n_neighbors")
+                chosen = pd.DataFrame([{**tuned["params"], "score": tuned["best"]}])
+                chosen["label"] = f"chosen: k = {chosen.n_neighbors[0]}, {chosen.weights[0]}"
+                x = alt.X("n_neighbors:Q", title="k (neighbours)", scale=alt.Scale(type="log"))
+                y = alt.Y("score:Q", title="CV PR-AUC", scale=alt.Scale(zero=False))
                 st.altair_chart(
-                    alt.Chart(tuned["table"], title=f"{tuned['method']}: CV PR-AUC of every k and weighting tried")
-                    .mark_point(filled=True)
-                    .encode(
-                        x=alt.X("n_neighbors:Q", title="k (neighbours)", scale=alt.Scale(type="log")),
-                        y=alt.Y("score:Q", title="CV PR-AUC", scale=alt.Scale(zero=False)),
-                        color=alt.Color("weights:N", title="Weights"),
-                        tooltip=["n_neighbors", "weights", alt.Tooltip("score:Q", format=".4f")],
+                    alt.layer(
+                        alt.Chart(tried)
+                        .mark_line(point=True)
+                        .encode(
+                            x=x,
+                            y=y,
+                            color=alt.Color("weights:N", title="Weights"),
+                            tooltip=["n_neighbors", "weights", alt.Tooltip("score:Q", format=".4f")],
+                        ),
+                        alt.Chart(chosen)
+                        .mark_point(shape="diamond", size=250, filled=True, color="black")
+                        .encode(x=x, y=y),
+                        alt.Chart(chosen)
+                        .mark_text(align="left", dx=12, dy=12, fontWeight="bold")
+                        .encode(x=x, y=y, text="label:N"),
+                        title=f"{tuned['method']}: CV PR-AUC by k",
                     ),
-                    alt="Cross-validated PR-AUC of every k and weighting the kNN search tried",
+                    alt="Cross-validated PR-AUC against k for each weighting, with the chosen setting marked",
+                )
+                st.caption(
+                    "Too small a k copies noise, too large a k blurs buyers and non-buyers together: the score "
+                    "rises, peaks and falls. The diamond marks the setting the tuned model uses."
                 )
 
-            # Ensemble: every random-search and Optuna trial, against the share of features and k it used
+            # Ensemble: trials grouped into ranges, best score per range, so each setting shows one clear trend
             ens = [
-                searched[n]["table"].assign(Method=searched[n]["method"])
+                searched[n]["table"]
                 for n in (f"{ws}_ensemble", f"{ws}_ensemble_optuna")
                 if n in searched and {"max_features", "n_neighbors"} <= set(searched[n]["table"])
             ]
+            own = searched.get(f"{ws}_ensemble", {}).get("params", {})
             if ens:
                 trials = pd.concat(ens)
-                st.markdown("**Ensemble: CV PR-AUC of every setting tried**")
-                for col, field, title, scale in zip(
-                    st.columns(2),
-                    ["max_features", "n_neighbors"],
-                    ["Share of features each kNN sees", "k (neighbours)"],
-                    [alt.Scale(zero=False), alt.Scale(type="log")],
-                ):
+                st.markdown("**Ensemble: best CV PR-AUC in each range of settings**")
+                ranges = {
+                    "max_features": ("Share of features each kNN sees", [0, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0], "%"),
+                    "n_neighbors": ("k (neighbours)", [0, 5, 10, 20, 50, 100, 200, 400], ""),
+                }
+                for col, (field, (title, edges, unit)) in zip(st.columns(2), ranges.items()):
+                    pct = unit == "%"
+                    names = [
+                        (f"{lo:.0%}-{hi:.0%}" if lo else f"<{hi:.0%}") if pct else f"{lo + 1}-{hi}"
+                        for lo, hi in zip(edges[:-1], edges[1:])
+                    ]
+                    bins = pd.cut(trials[field], edges, labels=names)
+                    best = trials.groupby(bins, observed=True).score.max().reset_index(name="score")
+                    best["Range"] = best[field].astype(str)
+                    pick = pd.cut(pd.Series([own.get(field, np.nan)]), edges, labels=names).astype(str)[0]
+                    best["Chosen"] = np.where(best.Range == pick, "Chosen setting", "Other ranges")
+                    x = alt.X("Range:N", title=title, sort=names, axis=alt.Axis(labelAngle=0))
+                    y = alt.Y("score:Q", title="Best CV PR-AUC", scale=alt.Scale(zero=False))
                     col.altair_chart(
-                        alt.Chart(trials)
-                        .mark_point(size=70, filled=True)
+                        alt.Chart(best).mark_line(color="#999999").encode(x=x, y=y)
+                        + alt.Chart(best)
+                        .mark_point(filled=True, size=120, opacity=1)
                         .encode(
-                            x=alt.X(f"{field}:Q", title=title, scale=scale),
-                            y=alt.Y("score:Q", title="CV PR-AUC", scale=alt.Scale(zero=False)),
-                            color=alt.Color("Method:N", title=None),
-                            shape=alt.Shape("weights:N", title="Weights"),
-                            tooltip=[
-                                "Method",
-                                alt.Tooltip("max_features:Q", title="Share of features", format=".2f"),
-                                "n_neighbors",
-                                "weights",
-                                alt.Tooltip("score:Q", format=".4f"),
-                            ],
+                            x=x,
+                            y=y,
+                            color=alt.Color(
+                                "Chosen:N",
+                                title=None,
+                                scale=alt.Scale(
+                                    domain=["Chosen setting", "Other ranges"], range=["#E69F00", "#0072B2"]
+                                ),
+                                legend=alt.Legend(orient="bottom"),
+                            ),
+                            tooltip=["Range", alt.Tooltip("score:Q", title="Best CV PR-AUC", format=".4f")],
                         ),
-                        alt=f"CV PR-AUC of each ensemble trial against {title.lower()}",
+                        alt=f"Best cross-validated PR-AUC in each range of {title.lower()}, chosen range highlighted",
                     )
                 st.caption(
-                    "Each dot is one setting the search tried. Where the best dots cluster shows which share of "
-                    "features and which k suit the random-subspace ensemble."
+                    "Every setting tried by random search and Optuna, grouped into ranges; each dot is the best score "
+                    "in its range. The peak shows which share of features and which k suit the ensemble; orange "
+                    "marks the range the final ensemble uses."
                 )
 
 if view == "Explainability":
@@ -727,27 +797,32 @@ if view == "Explainability":
                 "Run `python -m src.evaluate` to analyse the errors of the current ensemble.", icon=":material/info:"
             )
         else:
-            # Month left out: 10 months crowd the chart, and seasonality is not a trait of the visitor
+            months = ["Feb", "Mar", "May", "June", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]  # calendar order
             rates = (
-                sub[(sub.model == final) & (sub.segment != "Month")]
+                sub[sub.model == final]
                 .rename(columns={"missed_buyer_rate": "Buyers missed", "wasted_offer_rate": "Non-buyers sent an offer"})
                 .melt(["segment", "group", "sessions"], ["Buyers missed", "Non-buyers sent an offer"], "Error", "Rate")
             )
-            st.altair_chart(
-                alt.Chart(rates, title="Error rates by session group")
-                .mark_bar(cornerRadiusEnd=4)
-                .encode(
-                    x=alt.X("group:N", title=None, axis=alt.Axis(labelAngle=-40)),
-                    xOffset="Error:N",
-                    y=alt.Y("Rate:Q", title=None, axis=alt.Axis(format="%")),
-                    color=alt.Color("Error:N", title=None, legend=alt.Legend(orient="top")),
-                    column=alt.Column("segment:N", title=None, sort=["Page value", "Visitor type", "Weekend"]),
-                    tooltip=["segment", "group", "sessions", "Error", alt.Tooltip("Rate:Q", format=".1%")],
+            st.markdown("**Error rates by session group**")
+            # One chart per grouping, all on the same 0-to-max scale so bar heights compare across charts
+            y = alt.Y("Rate:Q", title=None, axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, rates.Rate.max()]))
+            color = alt.Color("Error:N", title=None, legend=alt.Legend(orient="bottom"))
+            cols = st.columns(3)
+            for slot, segment in zip([*cols, st.container()], ["Page value", "Visitor type", "Weekend", "Month"]):
+                part = rates[rates.segment == segment]
+                order = [m for m in months if m in set(part.group)] if segment == "Month" else list(part.group.unique())
+                slot.altair_chart(
+                    alt.Chart(part, title=segment)
+                    .mark_bar(cornerRadiusEnd=4)
+                    .encode(
+                        x=alt.X("group:N", title=None, sort=order, axis=alt.Axis(labelAngle=0)),
+                        xOffset="Error:N",
+                        y=y,
+                        color=color,
+                        tooltip=["group", "sessions", "Error", alt.Tooltip("Rate:Q", format=".1%")],
+                    ),
+                    alt=f"Share of buyers missed and of non-buyers sent an offer by {model_label(final)}, by {segment}",
                 )
-                .properties(width=alt.Step(28))  # panel width follows its number of groups
-                .resolve_scale(x="independent"),
-                alt=f"Share of buyers missed and of non-buyers sent an offer by {model_label(final)}, per group",
-            )
             st.caption(
                 "A group with a much higher missed-buyer rate than the rest is where the model is least reliable."
             )
