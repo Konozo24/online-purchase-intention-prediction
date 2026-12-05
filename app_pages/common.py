@@ -13,7 +13,7 @@ from src.features import build_features
 from src.train import WORKSTREAMS
 
 EVAL_DIR = Path("reports/evaluation")  # written by src/evaluate.py
-FAMILIES = {"m1": "kNN", "m2": "SVM", "m3": "Neural network", "m4": "Decision trees"}
+FAMILIES = {"m1": "kNN", "m2": "SVM", "m3": "MLP", "m4": "Decision trees"}
 
 
 @st.cache_data(show_spinner="Loading sessions...")

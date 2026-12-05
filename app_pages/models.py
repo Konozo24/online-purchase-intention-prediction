@@ -573,7 +573,7 @@ if view == "Explainability":
         st.subheader(f"SHAP analysis ({model_label(final)})", anchor=False)
         if final not in SHAP_MODELS:
             st.info(
-                "SHAP is computed for the neural network and decision tree ensembles only. It needs about 4,000 "
+                "SHAP is computed for the MLP and decision tree ensembles only. It needs about 4,000 "
                 "predictions per explained session, which takes hours for kNN and SVM; permutation importance above "
                 "covers this family.",
                 icon=":material/info:",
