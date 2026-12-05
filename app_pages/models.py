@@ -51,25 +51,104 @@ DESCRIPTIONS = {
 
 # SVM training description
 DESCRIPTIONS["m2"] = {
-    "model": "Support Vector Machine (SVM)",
+    "model": "SVM (RBF kernel)",
+    "scaler": "StandardScaler",
+    # Own models trained with `python -m src.train m2 --objective accuracy`; the Optuna baseline uses PR-AUC and cost
+    "cutoff": "Pick the cut-off with the highest accuracy<br/>(Optuna models: lowest cost)",
+    "caption": (
+        "SVM training time grows quickly with the number of rows, so every SVM model trains on a stratified "
+        f"{m2_svm.MAX_ROWS:,}-session sample of the training sessions. The SVM's own searches score settings by "
+        "accuracy and pick the cut-off with the highest accuracy; the Optuna models score by PR-AUC and pick the "
+        "lowest-cost cut-off, like the other families. All searches use 3-fold cross-validation."
+    ),
+    "tiers": pd.DataFrame(
+        [
+            ["base", "single RBF SVM (C = 1, gamma = 'scale')", "none (scikit-learn defaults)", "1"],
+            [
+                "tuned",
+                "single RBF SVM",
+                "Random search, scored by accuracy: C 0.01 to 100, gamma 0.0001 to 1 (log scale), shrinking",
+                str(config.TUNE_TRIALS),
+            ],
+            [
+                "ensemble",
+                "3 or 5 calibrated RBF SVMs, each on a random share of the rows (bagging), probabilities averaged",
+                "Random search, scored by accuracy: C, gamma, number of SVMs, share of rows (50% or 70%), "
+                "with or without replacement",
+                str(config.TUNE_TRIALS_ENSEMBLE),
+            ],
+            [
+                "tuned_optuna",
+                "single RBF SVM",
+                "Optuna, scored by PR-AUC: C, gamma (log scale)",
+                str(config.TUNE_TRIALS),
+            ],
+            [
+                "ensemble_optuna",
+                "5 calibrated RBF SVMs, each on a random half of the rows, probabilities averaged",
+                "Optuna, scored by PR-AUC: C, gamma",
+                str(config.TUNE_TRIALS_ENSEMBLE),
+            ],
+        ],
+        columns=["Tier", "Model", "Tuning", "Settings tried"],
+    ),
+}
+
+DESCRIPTIONS["m3"] = {
+    "model": "MLP (multi-layer perceptron)",
     "scaler": "StandardScaler",
     "tiers": pd.DataFrame(
         [
-            ["base", "Single RBF SVM", "No tuning (scikit-learn defaults)", "1"],
-            ["tuned", "Single RBF SVM", "RandomizedSearchCV: C, gamma, shrinking", str(config.TUNE_TRIALS)],
+            [
+                "base",
+                "one hidden layer of 64 neurons; stops early when 10% held-back rows stop improving",
+                "none (scikit-learn defaults)",
+                "1",
+            ],
+            [
+                "tuned",
+                "single MLP with early stopping",
+                "Random search: layers (64) to (256, 128, 64), L2 penalty alpha 1e-6 to 0.1, learning rate "
+                "1e-4 to 0.01 (log scale)",
+                str(config.TUNE_TRIALS),
+            ],
             [
                 "ensemble",
-                "Bagging of calibrated RBF SVMs",
-                "RandomizedSearchCV: C, gamma, n_estimators, max_samples, bootstrap",
+                "5 MLPs on all rows, differing only in their random starting weights (seed ensemble), "
+                "probabilities averaged",
+                "Random search: the same settings, shared by all 5 MLPs",
                 str(config.TUNE_TRIALS_ENSEMBLE),
             ],
-            ["tuned_optuna", "Optuna-tuned SVM", "Optuna hyperparameter optimization", str(config.TUNE_TRIALS)],
+            ["tuned_optuna", "single MLP with early stopping", "Optuna: the same settings", str(config.TUNE_TRIALS)],
+            ["ensemble_optuna", "same as ensemble", "Optuna: the same settings", str(config.TUNE_TRIALS_ENSEMBLE)],
+        ],
+        columns=["Tier", "Model", "Tuning", "Settings tried"],
+    ),
+}
+
+DESCRIPTIONS["m4"] = {
+    "model": "Decision tree / random forest",
+    "scaler": "No scaling (trees split one feature at a time)",
+    "tiers": pd.DataFrame(
+        [
+            ["base", "single decision tree grown until every leaf is pure", "none (scikit-learn defaults)", "1"],
             [
-                "ensemble_optuna",
-                "Optuna-tuned SVM ensemble",
-                "Optuna ensemble optimization",
+                "tuned",
+                "single pruned decision tree",
+                "Random search: max depth 3 to 30, min leaf size 1 to 500, criterion (gini or entropy), "
+                "pruning strength ccp_alpha 1e-7 to 0.01",
+                str(config.TUNE_TRIALS),
+            ],
+            [
+                "ensemble",
+                "random forest: 200 trees, each on a bootstrap sample with a random share of features per split, "
+                "probabilities averaged",
+                "Random search: max depth (8, 12, 16, 24 or none), min leaf size 1 to 100, share of features "
+                "per split 0.1 to 0.8",
                 str(config.TUNE_TRIALS_ENSEMBLE),
             ],
+            ["tuned_optuna", "single pruned decision tree", "Optuna: the same settings", str(config.TUNE_TRIALS)],
+            ["ensemble_optuna", "same as ensemble", "Optuna: the same settings", str(config.TUNE_TRIALS_ENSEMBLE)],
         ],
         columns=["Tier", "Model", "Tuning", "Settings tried"],
     ),
@@ -379,19 +458,25 @@ if view == "Tuning":
         if desc is None:
             st.info(f"The training description for {FAMILIES[ws]} is coming next.", icon=":material/construction:")
         else:
+            default_cutoff = (
+                f"Pick the cut-off that minimises<br/>{config.C_FN} x missed buyers + {config.C_FP} x wasted offers"
+            )
             st.mermaid_chart(
                 f"""flowchart LR
         A[200k sessions] --> B[Split 70 / 15 / 15]
         B --> C[Fill gaps: median / most frequent]
-        C --> D[{desc["scaler"]} + one-hot encoding]
+        C --> D["{desc["scaler"]} + one-hot encoding"]
         D --> E["{desc["model"]}"]
-        E --> F[Pick the cut-off that minimises\\n{config.C_FN} x missed buyers + {config.C_FP} x wasted offers]
+        E --> F["{desc.get("cutoff", default_cutoff)}"]
         F --> G[Score on the test set]""",
                 alt=f"Training pipeline of the {desc['model']} models",
             )
             st.caption(
-                f"Every search scores settings by PR-AUC with 3-fold cross-validation on the same "
-                f"{config.TUNE_ROWS:,}-session sample, then refits the best settings on all training sessions."
+                desc.get(
+                    "caption",
+                    f"Every search scores settings by PR-AUC with 3-fold cross-validation on the same "
+                    f"{config.TUNE_ROWS:,}-session sample, then refits the best settings on all training sessions.",
+                )
             )
             st.dataframe(desc["tiers"], hide_index=True, alt=f"{desc['model']} tiers and how each is tuned")
 
@@ -568,62 +653,57 @@ if view == "Explainability":
             )
             st.caption("Permutation importance on 5,000 test sessions, 3 repeats; whiskers are ± 1 standard deviation.")
 
-    # ---------- SHAP ----------
-    with st.container(border=True):
-        st.subheader(f"SHAP analysis ({model_label(final)})", anchor=False)
-        if final not in SHAP_MODELS:
-            st.info(
-                "SHAP is computed for the MLP and decision tree ensembles only. It needs about 4,000 "
-                "predictions per explained session, which takes hours for kNN and SVM; permutation importance above "
-                "covers this family.",
-                icon=":material/info:",
-            )
-        elif final not in fresh or shap_values is None or not (shap_values.model == final).any():
-            st.info("Run `python -m src.evaluate` to compute SHAP values.", icon=":material/info:")
-        else:
-            d = shap_values[shap_values.model == final].assign(pts=lambda d: d.shap * 100)  # probability -> % points
-            order = d.assign(size=d.pts.abs()).groupby("feature")["size"].mean().nlargest(12)
-            d = d[d.feature.isin(order.index)]
-            y = alt.Y("feature:N", title=None, sort=list(order.index))
-            left, right = st.columns([2, 3])
-            left.altair_chart(
-                alt.Chart(order.rename("size").reset_index(), title="Average impact")
-                .mark_bar(cornerRadiusEnd=4)
-                .encode(
-                    x=alt.X("size:Q", title="Mean |SHAP| (% points)"),
-                    y=y,
-                    tooltip=["feature", alt.Tooltip("size:Q", title="Mean |SHAP|", format=".2f")],
-                ),
-                alt=f"Features ranked by their average SHAP impact on {model_label(final)}",
-            )
-            right.altair_chart(
-                alt.Chart(d, title="Each dot is one session")
-                .transform_calculate(jitter="sqrt(-2 * log(random())) * cos(2 * PI * random())")
-                .mark_circle(size=16, opacity=0.6)
-                .encode(
-                    x=alt.X("pts:Q", title="Effect on chance of buying (% points)"),
-                    y=y,
-                    yOffset=alt.YOffset("jitter:Q", scale=alt.Scale(domain=[-4, 4])),
-                    color=alt.condition(
-                        "isValid(datum.level)",
-                        alt.Color(
-                            "level:Q",
-                            title="Feature value",
-                            scale=alt.Scale(scheme="redblue", reverse=True, domain=[0, 1]),
-                            legend=alt.Legend(format=".0%", title="Value rank"),
-                        ),
-                        alt.value("#999999"),
+    # ---------- SHAP (MLP and trees only: SHAP takes about 70 s per session for the kNN and SVM ensembles) ----------
+    if final in SHAP_MODELS:
+        with st.container(border=True):
+            st.subheader(f"SHAP analysis ({model_label(final)})", anchor=False)
+            if final not in fresh or shap_values is None or not (shap_values.model == final).any():
+                st.info("Run `python -m src.evaluate` to compute SHAP values.", icon=":material/info:")
+            else:
+                # SHAP values are in probability; shown in percentage points
+                d = shap_values[shap_values.model == final].assign(pts=lambda d: d.shap * 100)
+                order = d.assign(size=d.pts.abs()).groupby("feature")["size"].mean().nlargest(12)
+                d = d[d.feature.isin(order.index)]
+                y = alt.Y("feature:N", title=None, sort=list(order.index))
+                left, right = st.columns([2, 3])
+                left.altair_chart(
+                    alt.Chart(order.rename("size").reset_index(), title="Average impact")
+                    .mark_bar(cornerRadiusEnd=4)
+                    .encode(
+                        x=alt.X("size:Q", title="Mean |SHAP| (% points)"),
+                        y=y,
+                        tooltip=["feature", alt.Tooltip("size:Q", title="Mean |SHAP|", format=".2f")],
                     ),
-                    tooltip=["feature", "value", alt.Tooltip("pts:Q", title="Effect (% points)", format="+.2f")],
-                ),
-                alt=f"SHAP values of {model_label(final)}: direction and size of each feature's effect per session",
-            )
-            st.caption(
-                "SHAP splits each prediction into one share per feature; the shares add up to the session's chance of "
-                "buying minus the average. Right: red dots are sessions with a high value of that feature, blue low, "
-                "grey for text features (month, visitor type). Dots to the right raise the chance of buying. "
-                "300 test sessions, permutation method with 100 background sessions."
-            )
+                    alt=f"Features ranked by their average SHAP impact on {model_label(final)}",
+                )
+                right.altair_chart(
+                    alt.Chart(d, title="Each dot is one session")
+                    .transform_calculate(jitter="sqrt(-2 * log(random())) * cos(2 * PI * random())")
+                    .mark_circle(size=16, opacity=0.6)
+                    .encode(
+                        x=alt.X("pts:Q", title="Effect on chance of buying (% points)"),
+                        y=y,
+                        yOffset=alt.YOffset("jitter:Q", scale=alt.Scale(domain=[-4, 4])),
+                        color=alt.condition(
+                            "isValid(datum.level)",
+                            alt.Color(
+                                "level:Q",
+                                title="Feature value",
+                                scale=alt.Scale(scheme="redblue", reverse=True, domain=[0, 1]),
+                                legend=alt.Legend(format=".0%", title="Value rank"),
+                            ),
+                            alt.value("#999999"),
+                        ),
+                        tooltip=["feature", "value", alt.Tooltip("pts:Q", title="Effect (% points)", format="+.2f")],
+                    ),
+                    alt=f"SHAP values of {model_label(final)}: direction and size of each feature's effect per session",
+                )
+                st.caption(
+                    "SHAP splits each prediction into one share per feature; the shares add up to the session's chance "
+                    "of buying minus the average. Right: red dots are sessions with a high value of that feature, blue "
+                    "low, grey for text features (month, visitor type). Dots to the right raise the chance of buying. "
+                    "300 test sessions, permutation method with 100 background sessions."
+                )
 
     # ---------- where it goes wrong ----------
     with st.container(border=True):
