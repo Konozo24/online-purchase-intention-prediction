@@ -147,7 +147,7 @@ view = st.segmented_control(
 if view == "Performance":
     # ---------- metrics ----------
     with st.container(border=True):
-        st.subheader("Test-set results", anchor=False)
+        st.subheader("Performance metrics", anchor=False)
         if stale:
             st.caption(
                 f"No up-to-date evaluation for {', '.join(stale)}: run `python -m src.evaluate` to add their 95% "
@@ -290,7 +290,7 @@ if view == "Performance":
 
     # ---------- cut-off and confusion matrix ----------
     with st.container(border=True):
-        st.subheader("Cut-off and confusion matrix on the test set", anchor=False)
+        st.subheader("Threshold analysis and confusion matrix", anchor=False)
         available = [n for n in results.index if (config.SAVED_DIR / f"{n}.joblib").exists()]
         if not available:
             st.info("No saved models found in models/saved. Train them first.", icon=":material/info:")
@@ -375,7 +375,7 @@ if view == "Performance":
 if view == "Tuning":
     # ---------- how it trains ----------
     with st.container(border=True):
-        st.subheader("How it is trained", anchor=False)
+        st.subheader("Training pipeline", anchor=False)
         if desc is None:
             st.info(f"The training description for {FAMILIES[ws]} is coming next.", icon=":material/construction:")
         else:
@@ -399,7 +399,7 @@ if view == "Tuning":
     steps = [t for t in ("base", "tuned", "ensemble") if f"{ws}_{t}" in results.index]
     if "base" in steps and len(steps) > 1:
         with st.container(border=True):
-            st.subheader("Did tuning help?", anchor=False)
+            st.subheader("Tuning improvement", anchor=False)
             st.caption("Test-set score of each tier. The change is measured against the untuned base model.")
             base = results.loc[f"{ws}_base"]
             for metric, label, fmt, delta_fmt, color in [
@@ -425,7 +425,7 @@ if view == "Tuning":
     )
     tier_of = lambda n: TIERS.get(n.split("_")[1], n)  # noqa: E731
     with st.container(border=True):
-        st.subheader("Tuning: search methods compared", anchor=False)
+        st.subheader("Hyperparameter tuning", anchor=False)
         if not searched:
             st.info("No saved tuned models found in models/saved. Train them first.", icon=":material/info:")
         else:
@@ -545,7 +545,7 @@ if view == "Explainability":
 
     # ---------- feature importance ----------
     with st.container(border=True):
-        st.subheader(f"What {model_label(final)} relies on", anchor=False)
+        st.subheader(f"Feature importance ({model_label(final)})", anchor=False)
         if final not in fresh or imp is None:
             st.info("Run `python -m src.evaluate` to compute feature importance.", icon=":material/info:")
         else:
@@ -570,7 +570,7 @@ if view == "Explainability":
 
     # ---------- SHAP ----------
     with st.container(border=True):
-        st.subheader(f"SHAP: how each feature pushes {model_label(final)}'s predictions", anchor=False)
+        st.subheader(f"SHAP analysis ({model_label(final)})", anchor=False)
         if final not in SHAP_MODELS:
             st.info(
                 "SHAP is computed for the neural network and decision tree ensembles only. It needs about 4,000 "
@@ -627,7 +627,7 @@ if view == "Explainability":
 
     # ---------- where it goes wrong ----------
     with st.container(border=True):
-        st.subheader(f"Where {model_label(final)} goes wrong", anchor=False)
+        st.subheader(f"Error analysis ({model_label(final)})", anchor=False)
         if final not in fresh or sub is None or prof is None:
             st.info(
                 "Run `python -m src.evaluate` to analyse the errors of the current ensemble.", icon=":material/info:"
@@ -642,14 +642,15 @@ if view == "Explainability":
                 alt.Chart(rates, title="Error rates by session group")
                 .mark_bar(cornerRadiusEnd=4)
                 .encode(
-                    x=alt.X("Rate:Q", title=None, axis=alt.Axis(format="%")),
-                    y=alt.Y("group:N", title=None),
-                    yOffset="Error:N",
-                    color=alt.Color("Error:N", title=None),
-                    row=alt.Row("segment:N", title=None, header=alt.Header(labelAngle=0, labelAlign="left")),
+                    x=alt.X("group:N", title=None, axis=alt.Axis(labelAngle=-40)),
+                    xOffset="Error:N",
+                    y=alt.Y("Rate:Q", title=None, axis=alt.Axis(format="%")),
+                    color=alt.Color("Error:N", title=None, legend=alt.Legend(orient="top")),
+                    column=alt.Column("segment:N", title=None, sort=["Page value", "Visitor type", "Weekend", "Month"]),
                     tooltip=["segment", "group", "sessions", "Error", alt.Tooltip("Rate:Q", format=".1%")],
                 )
-                .resolve_scale(y="independent"),
+                .properties(width=alt.Step(28))  # panel width follows its number of groups
+                .resolve_scale(x="independent"),
                 alt=f"Share of buyers missed and of non-buyers sent an offer by {model_label(final)}, per group",
             )
             st.caption(

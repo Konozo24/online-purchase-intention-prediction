@@ -100,7 +100,7 @@ st.success("\n".join(f"- {f}" for f in facts), icon=":material/flag:")
 
 # ---------- metrics ----------
 with st.container(border=True):
-    st.subheader("Test-set results", anchor=False)
+    st.subheader("Performance metrics", anchor=False)
     st.dataframe(
         t[["name", "pr_auc", "auc", "recall", "precision", "f1", "acc", "cost", "threshold", "overfit_gap", "fit_s"]],
         hide_index=True,
@@ -155,7 +155,7 @@ with st.container(border=True):
 
 # ---------- paired test ----------
 with st.container(border=True):
-    st.subheader(f"Is {best['name']} really better?", anchor=False)
+    st.subheader("Statistical significance test", anchor=False)
     st.caption(
         f"Extra cost of each model compared with {best['name']}, on the same 1,000 resampled test sets. If the 95% "
         "interval includes 0, the difference could be chance."
@@ -176,7 +176,7 @@ with st.container(border=True):
 
 # ---------- precision-recall ----------
 with st.container(border=True):
-    st.subheader("Precision and recall at every cut-off", anchor=False)
+    st.subheader("Precision-recall curves", anchor=False)
     lines = []
     for r in t.itertuples():
         precision, recall, _ = precision_recall_curve(scores["y"], scores[r.model])
@@ -217,7 +217,7 @@ sub = report("subgroups")
 ensembles = [f"{ws}_ensemble" for ws in FAMILIES if fresh(f"{ws}_ensemble")]
 if sub is not None and ensembles:
     with st.container(border=True):
-        st.subheader("Does it hold for every kind of visitor?", anchor=False)
+        st.subheader("Subgroup analysis", anchor=False)
         st.caption("The ensemble of each family, scored separately inside each group of test sessions.")
         measures = {
             "pr_auc": ("PR-AUC", ".3f"),
