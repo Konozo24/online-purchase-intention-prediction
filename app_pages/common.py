@@ -1,6 +1,9 @@
 """Cached loaders and labels shared by the app pages (not a page itself)."""
 
+from pathlib import Path
+
 import joblib
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -9,6 +12,7 @@ from src.data import split
 from src.features import build_features
 from src.train import WORKSTREAMS
 
+EVAL_DIR = Path("reports/evaluation")  # written by src/evaluate.py
 FAMILIES = {"m1": "kNN", "m2": "SVM", "m3": "Neural network", "m4": "Decision trees"}
 
 
@@ -75,3 +79,26 @@ def best_models():
         if not own.empty:
             best.append(own.cost.idxmin())
     return best
+
+
+@st.cache_data
+def _read_scores(path, modified_time):
+    with np.load(path) as f:
+        return {k: f[k] for k in f.files}
+
+
+def saved_scores():
+    """Test scores and cut-offs saved by `python -m src.evaluate` (same test split and order as load_data)."""
+    path = EVAL_DIR / "test_scores.npz"
+    return _read_scores(str(path), path.stat().st_mtime_ns) if path.exists() else {}
+
+
+@st.cache_data
+def _read_report(path, modified_time):
+    return pd.read_csv(path)
+
+
+def report(name):
+    """A table written by `python -m src.evaluate`, or None if it has not run (file time in the cache key)."""
+    path = EVAL_DIR / f"{name}.csv"
+    return _read_report(str(path), path.stat().st_mtime_ns) if path.exists() else None

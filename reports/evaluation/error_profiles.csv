@@ -1,8 +1,8 @@
 model,outcome,sessions,PageValues,BounceRates,ExitRates,ProductRelated,ProductRelated_Duration,SpecialDay
-m1_ensemble,Caught buyer (TP),3916,33.2499,0.005,0.0191,54.0,2077.8442,0.0233
-m1_ensemble,Missed buyer (FN),693,0.7365,0.0068,0.0235,34.0,1385.8675,0.0446
-m1_ensemble,Wasted offer (FP),2949,4.1741,0.0,0.0211,57.0,2206.3822,0.0109
-m1_ensemble,Correctly skipped (TN),22442,1.8069,0.0318,0.0545,26.0,969.1159,0.0765
+m1_ensemble,Caught buyer (TP),3874,33.5983,0.005,0.019,55.0,2104.1635,0.0224
+m1_ensemble,Missed buyer (FN),735,0.5937,0.0066,0.0242,33.0,1321.0822,0.0437
+m1_ensemble,Wasted offer (FP),2653,4.4493,0.0,0.0206,61.0,2428.4414,0.0108
+m1_ensemble,Correctly skipped (TN),22738,1.8059,0.0309,0.0538,26.0,965.7394,0.0759
 m2_ensemble,Caught buyer (TP),3816,34.5088,0.0048,0.019,53.0,2031.1856,0.0218
 m2_ensemble,Missed buyer (FN),793,0.0,0.0076,0.0227,37.0,1510.1381,0.0428
 m2_ensemble,Wasted offer (FP),2725,10.0693,0.0,0.0237,51.0,1990.1685,0.0114

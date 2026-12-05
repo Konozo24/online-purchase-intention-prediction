@@ -1,21 +1,21 @@
 model,segment,group,sessions,buyer_rate,pr_auc,recall,precision,missed_buyer_rate,wasted_offer_rate
-m1_ensemble,Visitor type,Returning Visitor,25700,0.1375,0.8264,0.824,0.5688,0.176,0.0996
-m1_ensemble,Visitor type,New Visitor,4096,0.2534,0.9103,0.9374,0.574,0.0626,0.2361
-m1_ensemble,Visitor type,Other,204,0.1814,0.8645,0.8378,0.62,0.1622,0.1138
-m1_ensemble,Page value,PageValues = 0,11442,0.0889,0.5552,0.6686,0.4084,0.3314,0.0945
-m1_ensemble,Page value,PageValues > 0,18558,0.1936,0.906,0.9009,0.6223,0.0991,0.1312
-m1_ensemble,Weekend,Weekday,23072,0.1483,0.8434,0.844,0.5688,0.156,0.1114
-m1_ensemble,Weekend,Weekend,6928,0.1713,0.856,0.866,0.5749,0.134,0.1324
-m1_ensemble,Month,Nov,7194,0.2517,0.8927,0.9266,0.5826,0.0734,0.2233
-m1_ensemble,Month,Dec,4305,0.1294,0.8082,0.7935,0.5616,0.2065,0.092
-m1_ensemble,Month,May,8068,0.1052,0.7893,0.7468,0.5811,0.2532,0.0633
-m1_ensemble,Month,Mar,4712,0.0991,0.7954,0.7773,0.5467,0.2227,0.0709
-m1_ensemble,Month,Jul,1036,0.1583,0.8241,0.8537,0.5323,0.1463,0.1411
-m1_ensemble,Month,Sep,1081,0.1887,0.8803,0.8725,0.6246,0.1275,0.122
-m1_ensemble,Month,June,738,0.0935,0.765,0.8261,0.4351,0.1739,0.1106
-m1_ensemble,Month,Oct,1343,0.2077,0.8762,0.8996,0.5864,0.1004,0.1664
-m1_ensemble,Month,Aug,1060,0.1877,0.8348,0.8241,0.5714,0.1759,0.1429
-m1_ensemble,Month,Feb,463,0.0216,0.7253,0.9,0.1837,0.1,0.0883
+m1_ensemble,Visitor type,Returning Visitor,25700,0.1375,0.827,0.8144,0.5902,0.1856,0.0901
+m1_ensemble,Visitor type,New Visitor,4096,0.2534,0.9117,0.9297,0.6027,0.0703,0.208
+m1_ensemble,Visitor type,Other,204,0.1814,0.8647,0.8378,0.62,0.1622,0.1138
+m1_ensemble,Page value,PageValues = 0,11442,0.0889,0.5581,0.646,0.432,0.354,0.0829
+m1_ensemble,Page value,PageValues > 0,18558,0.1936,0.9069,0.8956,0.6426,0.1044,0.1195
+m1_ensemble,Weekend,Weekday,23072,0.1483,0.8444,0.8337,0.5922,0.1663,0.1
+m1_ensemble,Weekend,Weekend,6928,0.1713,0.8573,0.8602,0.5974,0.1398,0.1198
+m1_ensemble,Month,Nov,7194,0.2517,0.894,0.9199,0.5973,0.0801,0.2086
+m1_ensemble,Month,Dec,4305,0.1294,0.8097,0.7792,0.6028,0.2208,0.0763
+m1_ensemble,Month,May,8068,0.1052,0.7922,0.7397,0.6127,0.2603,0.055
+m1_ensemble,Month,Mar,4712,0.0991,0.7969,0.7666,0.5917,0.2334,0.0582
+m1_ensemble,Month,Jul,1036,0.1583,0.8209,0.8415,0.552,0.1585,0.1284
+m1_ensemble,Month,Sep,1081,0.1887,0.8822,0.8578,0.6318,0.1422,0.1163
+m1_ensemble,Month,June,738,0.0935,0.7641,0.8261,0.4597,0.1739,0.1001
+m1_ensemble,Month,Oct,1343,0.2077,0.8761,0.8961,0.6068,0.1039,0.1523
+m1_ensemble,Month,Aug,1060,0.1877,0.8328,0.799,0.5803,0.201,0.1336
+m1_ensemble,Month,Feb,463,0.0216,0.7367,0.9,0.1765,0.1,0.0927
 m2_ensemble,Visitor type,Returning Visitor,25700,0.1375,0.8257,0.8053,0.5715,0.1947,0.0963
 m2_ensemble,Visitor type,New Visitor,4096,0.2534,0.908,0.9008,0.6271,0.0992,0.1818
 m2_ensemble,Visitor type,Other,204,0.1814,0.8296,0.9459,0.5,0.0541,0.2096

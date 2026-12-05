@@ -3,7 +3,8 @@
     python -m src.evaluate        (after python -m src.train)
 
 Covers: bootstrap confidence intervals, train-vs-test gap, results by subgroup, error analysis, permutation feature
-importance, and charts (comparison, precision-recall curves, confusion matrices, importance, subgroups, errors).
+importance, SHAP values (MLP and tree ensembles), and charts (comparison, precision-recall curves, confusion
+matrices, importance, subgroups, errors).
 Each workstream's final model is its tuned ensemble; subgroup, error and importance analyses use those four.
 """
 
@@ -15,6 +16,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.ticker import PercentFormatter
 import pandas as pd
+import shap
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import average_precision_score, confusion_matrix, precision_recall_curve
 from sklearn.model_selection import StratifiedShuffleSplit, train_test_split
@@ -191,6 +193,47 @@ def importance_table(final, X_te, y_te, rows=5_000, repeats=3):
     return pd.DataFrame(out).round(5)
 
 
+# kNN and SVM are left out: SHAP needs about 4,000 predictions per explained session, hours for those ensembles
+SHAP_MODELS = ("m3_ensemble", "m4_ensemble")
+
+
+def shap_table(final, X_tr, X_te, rows=300, background=100):
+    """SHAP values: how much each feature pushes one session's buying probability up or down from the average
+    prediction. Model-agnostic permutation method, so both families are explained the same way. The values of a
+    session add up exactly to its prediction minus the average."""
+    # SHAP's masker only takes numbers, so the text columns go in as codes and are decoded before predicting
+    cats = {c: sorted(X_tr[c].unique()) for c in X_tr.columns if not pd.api.types.is_numeric_dtype(X_tr[c])}
+
+    def encode(X):
+        return X.assign(**{c: X[c].map({v: i for i, v in enumerate(vals)}) for c, vals in cats.items()}).to_numpy(float)
+
+    def decode(a):
+        X = pd.DataFrame(a, columns=X_te.columns)
+        for c, vals in cats.items():
+            X[c] = np.asarray(vals, dtype=object)[X[c].astype(int)]
+        return X.astype(X_te.dtypes)
+
+    bg = encode(X_tr.sample(background, random_state=config.SEED))
+    Xs = X_te.sample(rows, random_state=config.SEED).reset_index(drop=True)
+    long = lambda df, col: df.melt(var_name="feature", value_name=col, ignore_index=False).reset_index(names="session")  # noqa: E731
+    # Colour of each dot: where the session's value ranks among the explained sessions (0 low, 1 high; none for text)
+    info = long(Xs.astype(str), "value").merge(
+        long(Xs.drop(columns=list(cats)).rank(pct=True), "level"), how="left", on=["session", "feature"]
+    )
+    out = []
+    for name in SHAP_MODELS:
+        if name not in final:
+            continue
+        model = final[name]
+        explainer = shap.PermutationExplainer(
+            lambda a: model.predict_proba(decode(a))[:, 1], shap.maskers.Independent(bg, max_samples=background)
+        )
+        values = pd.DataFrame(explainer(encode(Xs), silent=True).values, columns=Xs.columns)
+        out.append(long(values, "shap").merge(info, on=["session", "feature"]).assign(model=name))
+        print(f"shap {name}", flush=True)
+    return pd.concat(out) if out else pd.DataFrame()
+
+
 # ---------- charts ----------
 
 
@@ -310,6 +353,13 @@ def evaluate(save_dir=config.SAVED_DIR, out=OUT_DIR, n_boot=1000):
 
     table, curves = metrics_table(models, X_tr, y_tr, X_te, y_te, n_boot)
     table.to_csv(out / "metrics.csv")
+    # Test scores and exact cut-offs, so the app draws cost and PR curves without predicting 30k sessions again
+    np.savez_compressed(
+        out / "test_scores.npz",
+        y=y_te.to_numpy().astype(bool),
+        **curves,
+        **{f"cut_{n}": m.best_threshold_ for n, m in models.items()},
+    )
     chart_comparison(table, out)
     if final:
         chart_pr_curves(curves, final, y_te, out)
@@ -322,6 +372,7 @@ def evaluate(save_dir=config.SAVED_DIR, out=OUT_DIR, n_boot=1000):
         imp = importance_table(final, X_te, y_te)
         imp.to_csv(out / "importance.csv", index=False)
         chart_importance(imp, out)
+        shap_table(final, X_tr, X_te).round(5).to_csv(out / "shap.csv", index=False)
     cols = ["pr_auc", "pr_auc_lo", "pr_auc_hi", "cost", "cost_lo", "cost_hi", "train_pr_auc", "overfit_gap"]
     print(table[cols].sort_values("pr_auc", ascending=False).to_string())
     print(f"Wrote tables and charts to {out}")
