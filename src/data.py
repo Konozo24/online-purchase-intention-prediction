@@ -11,7 +11,12 @@ from src import config
 
 def load_sessions():
     """A random sample of SAMPLE_ROWS sessions (one row each), with the target as 0/1."""
+    if not config.RAW_CSV.exists():
+        raise FileNotFoundError(f"Raw data not found at {config.RAW_CSV}. Download it into data/raw first.")
     df = pd.read_csv(config.RAW_CSV).drop_duplicates()
+    missing = {config.TARGET, "Weekend"} - set(df.columns)
+    if missing:
+        raise ValueError(f"{config.RAW_CSV} is missing the columns {sorted(missing)}; is it the right file?")
     df = df.sample(config.SAMPLE_ROWS, random_state=config.SEED).reset_index(drop=True)
     return df.assign(**{config.TARGET: df[config.TARGET].astype(int), "Weekend": df.Weekend.astype(int)})
 

@@ -5,7 +5,7 @@ import joblib
 import numpy as np
 import pandas as pd
 import streamlit as st
-from app_pages.common import FAMILIES, load_data, load_results, model_label, report, saved_scores
+from app_pages.common import FAMILIES, load_data, load_model, load_results, model_label, report, saved_scores
 from models import m1_knn, m2_svm
 from src import config
 from sklearn.metrics import precision_recall_curve
@@ -155,16 +155,26 @@ DESCRIPTIONS["m4"] = {
 }
 
 
-@st.cache_data(show_spinner="Reading the tuning results...", max_entries=20)
 def tuning_info(name):
-    """Small summary of a saved model's search (loads the model once, keeps only what the page shows)."""
+    """Small summary of a saved model's search. The file's modification time is part of the cache key, so a
+    replaced or retrained model is read again instead of showing the old model's search."""
     path = config.SAVED_DIR / f"{name}.joblib"
-    if not path.exists():
+    return _tuning_info(str(path), path.stat().st_mtime_ns) if path.exists() else None
+
+
+@st.cache_data(show_spinner="Reading the tuning results...", max_entries=20)
+def _tuning_info(path, modified_time):
+    """Loads the model once and keeps only what the page shows."""
+    try:
+        search = joblib.load(path).estimator_  # the fitted model inside the threshold wrapper
+    except Exception:  # unreadable file: the page shows no tuning section, as for a missing model
         return None
-    search = joblib.load(path).estimator_  # the fitted model inside the threshold wrapper
     kind = type(search).__name__
     if kind not in SEARCHES:
         return {"method": "No tuning", "threshold": None}
+    # Name the score when it is not PR-AUC (the SVM's own searches use accuracy)
+    scoring = getattr(search, "scoring", "average_precision")
+    method = SEARCHES[kind] if scoring == "average_precision" else f"{SEARCHES[kind]} (scored by {scoring})"
     if kind == "OptunaSearch":
         scores = search.trials_.score.to_numpy()
         table = search.trials_
@@ -174,13 +184,13 @@ def tuning_info(name):
         table = pd.json_normalize(cv.params).assign(score=scores)
     table = table.rename(columns=lambda c: c.split("__")[-1])
     params = {k.split("__")[-1]: v for k, v in search.best_params_.items()}
-    return {"method": SEARCHES[kind], "scores": scores, "table": table, "params": params, "best": search.best_score_}
+    return {"method": method, "scores": scores, "table": table, "params": params, "best": search.best_score_}
 
 
 @st.cache_data(show_spinner="Predicting the 30,000 test sessions (first time only)...", max_entries=20)
 def _predict_scores(name):
     *_, X_test, y_test = load_data()
-    model = joblib.load(config.SAVED_DIR / f"{name}.joblib")
+    model = load_model(name)  # shows an error and stops if the file cannot be read
     return y_test.to_numpy().astype(bool), model_scores(model, X_test), model.best_threshold_
 
 
@@ -515,8 +525,9 @@ if view == "Tuning":
             st.info("No saved tuned models found in models/saved. Train them first.", icon=":material/info:")
         else:
             st.caption(
-                "Each pair tunes the same model on the same sample, folds and metric with a similar budget, "
-                "so the only difference is how the next setting to try is chosen."
+                "Each pair tunes the same model on the same sample and folds with a similar budget, so the main "
+                "difference is how the next setting to try is chosen. CV score is PR-AUC unless the method names "
+                "another score."
             )
             st.dataframe(
                 pd.DataFrame(
@@ -525,7 +536,7 @@ if view == "Tuning":
                             "Tier": tier_of(n),
                             "Method": i["method"],
                             "Settings tried": len(i["scores"]),
-                            "Best CV PR-AUC": i["best"],
+                            "Best CV score": i["best"],
                             "Found at try": int(np.argmax(i["scores"])) + 1,
                             "Test PR-AUC": results.loc[n, "pr_auc"],
                             "Test cost": results.loc[n, "cost"],
@@ -540,7 +551,7 @@ if view == "Tuning":
                 ),
                 hide_index=True,
                 column_config={
-                    "Best CV PR-AUC": st.column_config.NumberColumn(format="%.4f"),
+                    "Best CV score": st.column_config.NumberColumn(format="%.4f"),
                     "Test PR-AUC": st.column_config.NumberColumn(format="%.4f"),
                     "Test cost": st.column_config.NumberColumn(format="%d"),
                     "Fit time (s)": st.column_config.NumberColumn(format="%.0f"),
@@ -559,17 +570,17 @@ if view == "Tuning":
                 for n, i in searched.items()
             )
             st.altair_chart(
-                alt.Chart(curves, title="Best CV PR-AUC found so far, by try")
+                alt.Chart(curves, title="Best CV score found so far, by try")
                 .mark_line(interpolate="step-after", point=True)  # best-so-far only changes at a try
                 .encode(
                     x=alt.X("Try:Q"),
-                    y=alt.Y("Best so far:Q", title="CV PR-AUC", scale=alt.Scale(zero=False)),
+                    y=alt.Y("Best so far:Q", title="CV score", scale=alt.Scale(zero=False)),
                     color=alt.Color("Method:N", title=None),
                     column=alt.Column("Tier:N", title=None, sort=list(TIERS.values())),
                     tooltip=["Tier", "Method", "Try", alt.Tooltip("Best so far:Q", format=".4f")],
                 )
                 .resolve_scale(y="independent"),
-                alt="Best cross-validated PR-AUC found after each try, search methods compared per tier",
+                alt="Best cross-validated score found after each try, search methods compared per tier",
             )
             tuned = searched.get(f"{ws}_tuned")
             if ws == "m1" and tuned:
@@ -661,7 +672,10 @@ if view == "Explainability":
                 st.info("Run `python -m src.evaluate` to compute SHAP values.", icon=":material/info:")
             else:
                 # SHAP values are in probability; shown in percentage points
-                d = shap_values[shap_values.model == final].assign(pts=lambda d: d.shap * 100)
+                # Text features have no value rank; -1 instead of empty, since Vega-Lite drops dots with no colour value
+                d = shap_values[shap_values.model == final].assign(
+                    pts=lambda d: d.shap * 100, level=lambda d: d.level.fillna(-1)
+                )
                 order = d.assign(size=d.pts.abs()).groupby("feature")["size"].mean().nlargest(12)
                 d = d[d.feature.isin(order.index)]
                 y = alt.Y("feature:N", title=None, sort=list(order.index))
@@ -685,7 +699,7 @@ if view == "Explainability":
                         y=y,
                         yOffset=alt.YOffset("jitter:Q", scale=alt.Scale(domain=[-4, 4])),
                         color=alt.condition(
-                            "isValid(datum.level)",
+                            "datum.level >= 0",
                             alt.Color(
                                 "level:Q",
                                 title="Feature value",
@@ -713,8 +727,9 @@ if view == "Explainability":
                 "Run `python -m src.evaluate` to analyse the errors of the current ensemble.", icon=":material/info:"
             )
         else:
+            # Month left out: 10 months crowd the chart, and seasonality is not a trait of the visitor
             rates = (
-                sub[sub.model == final]
+                sub[(sub.model == final) & (sub.segment != "Month")]
                 .rename(columns={"missed_buyer_rate": "Buyers missed", "wasted_offer_rate": "Non-buyers sent an offer"})
                 .melt(["segment", "group", "sessions"], ["Buyers missed", "Non-buyers sent an offer"], "Error", "Rate")
             )
@@ -726,7 +741,7 @@ if view == "Explainability":
                     xOffset="Error:N",
                     y=alt.Y("Rate:Q", title=None, axis=alt.Axis(format="%")),
                     color=alt.Color("Error:N", title=None, legend=alt.Legend(orient="top")),
-                    column=alt.Column("segment:N", title=None, sort=["Page value", "Visitor type", "Weekend", "Month"]),
+                    column=alt.Column("segment:N", title=None, sort=["Page value", "Visitor type", "Weekend"]),
                     tooltip=["segment", "group", "sessions", "Error", alt.Tooltip("Rate:Q", format=".1%")],
                 )
                 .properties(width=alt.Step(28))  # panel width follows its number of groups

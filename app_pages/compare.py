@@ -82,7 +82,8 @@ gaps = pd.DataFrame(
 best, worst = t.iloc[0], t.iloc[-1]
 runner = gaps.iloc[0]
 facts = [
-    f"**Lowest test cost: {best['name']}**, {best.cost:,.0f} (95% interval {best.cost_lo:,.0f} to {best.cost_hi:,.0f}).",
+    f"**Lowest test cost: {best['name']}**, {best.cost:,.0f} "
+    f"(95% interval {best.cost_lo:,.0f} to {best.cost_hi:,.0f}).",
     f"It costs {1 - best.cost / worst.cost:.0%} less than the highest-cost family's best, {worst['name']} "
     f"({worst.cost:,.0f}).",
     (
@@ -237,9 +238,11 @@ if sub is not None and ensembles:
         better_high = metric == "pr_auc"
         shade = (s[metric] - s[metric].min()) / (s[metric].max() - s[metric].min())
         s["ink"] = np.where((shade if better_high else 1 - shade) > 0.55, "white", "black")  # readable on dark cells
+        # One heatmap with "segment · group" rows: splitting a layered chart into rows trips a Vega-Lite bug
+        s["row"] = s.segment + " · " + s.group
         base = alt.Chart().encode(
-            x=alt.X("family:N", title=None, axis=alt.Axis(orient="top", labelAngle=0)),
-            y=alt.Y("group:N", title=None, sort=None),
+            x=alt.X("family:N", title=None, sort=list(FAMILIES.values()), axis=alt.Axis(orient="top", labelAngle=0)),
+            y=alt.Y("row:N", title=None, sort=list(s.row.unique()), axis=alt.Axis(labelLimit=300)),
         )
         st.altair_chart(
             alt.layer(
@@ -257,12 +260,11 @@ if sub is not None and ensembles:
                 ),
                 base.mark_text(fontSize=12).encode(
                     text=alt.Text(f"{metric}:Q", format=fmt),
-                    color=alt.Color("ink:N", scale=None),
+                    # A condition, not a second colour field: a field would clash with the cells' colour scale
+                    color=alt.condition("datum.ink == 'white'", alt.value("white"), alt.value("black")),
                 ),
                 data=s,
-            )
-            .facet(row=alt.Row("segment:N", title=None, header=alt.Header(labelAngle=0, labelAlign="left")))
-            .resolve_scale(y="independent"),
+            ),
             alt=f"{label} of each family's ensemble in each visitor group",
         )
         small = s.drop_duplicates("group").query("sessions < 1000")

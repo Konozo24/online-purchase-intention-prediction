@@ -60,7 +60,11 @@ def load_models(save_dir):
     """Saved models that were trained on the current feature set, by name; stale ones are skipped with a note."""
     models = {}
     for path in sorted(Path(save_dir).glob("*.joblib")):
-        model = joblib.load(path)
+        try:
+            model = joblib.load(path)
+        except Exception as e:  # a corrupt file or one saved by another scikit-learn version: skip, don't crash
+            print(f"skipping {path.stem}: could not load ({type(e).__name__}: {e}), retrain it")
+            continue
         fitted = getattr(model, "estimator_", model)  # the pipeline inside the threshold wrapper
         if list(getattr(fitted, "feature_names_in_", FEATURES)) != FEATURES:
             print(f"skipping {path.stem}: trained on a different feature set, retrain it")

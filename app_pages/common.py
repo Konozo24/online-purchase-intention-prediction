@@ -16,9 +16,17 @@ EVAL_DIR = Path("reports/evaluation")  # written by src/evaluate.py
 FAMILIES = {"m1": "kNN", "m2": "SVM", "m3": "MLP", "m4": "Decision trees"}
 
 
-@st.cache_data(show_spinner="Loading sessions...")
 def load_data():
     """The 200k sample every model trains on, plus its train / test split (same seed as src/train.py)."""
+    try:
+        return _load_data_cached()
+    except (OSError, ValueError) as e:  # missing or wrong data file: say what to do instead of a traceback
+        st.error(f"Could not load the session data: {e}", icon=":material/error:")
+        st.stop()
+
+
+@st.cache_data(show_spinner="Loading sessions...")
+def _load_data_cached():
     X, y = build_features()
     X_tr, X_te, y_tr, y_te = split(X, y)
     return X, y, len(X_tr), X_te.reset_index(drop=True), y_te.reset_index(drop=True)
@@ -31,7 +39,14 @@ def _load_model_cached(path, modified_time):
 
 def load_model(name):
     path = config.SAVED_DIR / f"{name}.joblib"
-    return _load_model_cached(str(path), path.stat().st_mtime_ns)
+    try:
+        return _load_model_cached(str(path), path.stat().st_mtime_ns)
+    except Exception as e:  # deleted, corrupt, or saved by another scikit-learn version
+        st.error(
+            f"Could not load the model `{name}` ({type(e).__name__}: {e}). Retrain it with `python -m src.train`.",
+            icon=":material/error:",
+        )
+        st.stop()
 
 
 def saved_models():
@@ -83,8 +98,11 @@ def best_models():
 
 @st.cache_data
 def _read_scores(path, modified_time):
-    with np.load(path) as f:
-        return {k: f[k] for k in f.files}
+    try:
+        with np.load(path) as f:
+            return {k: f[k] for k in f.files}
+    except (OSError, ValueError):  # half-written or corrupt: pages treat it as "not evaluated yet"
+        return {}
 
 
 def saved_scores():
@@ -95,7 +113,10 @@ def saved_scores():
 
 @st.cache_data
 def _read_report(path, modified_time):
-    return pd.read_csv(path)
+    try:
+        return pd.read_csv(path)
+    except (OSError, pd.errors.ParserError, pd.errors.EmptyDataError):  # treated as "not evaluated yet"
+        return None
 
 
 def report(name):
