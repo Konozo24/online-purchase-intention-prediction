@@ -6,9 +6,11 @@ from pathlib import Path
 import altair as alt
 import pandas as pd
 import streamlit as st
+from scipy.stats import chi2_contingency
 
 from app_pages.common import load_data
 from src import config
+from src.data import load_sessions
 from src.features import DERIVED, RAW_FEATURES
 
 MONTH_ORDER = ["Feb", "Mar", "May", "June", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -158,6 +160,35 @@ def stacked_bars(col, title, sort):
     return bars + labels, rate
 
 
+DROPPED = ["OperatingSystems", "Browser", "Region", "TrafficType"]  # see src/features.py
+WHY_ADDED = {
+    "total_pages": "Overall browsing depth in one number",
+    "total_duration": "Overall time spent in one number",
+    "avg_time_per_product_page": "Reading products closely vs skimming them",
+    "product_page_ratio": "How focused the visit is on products rather than account / info pages",
+    "exit_bounce_gap": "Large when the visitor explored several pages before leaving",
+    "engagement_score": "Many product pages, long time and low bounce together: a shopping session",
+}
+
+
+@st.cache_data(show_spinner="Reading the columns left out of the models...")
+def dropped_columns():
+    """Purchase rate per code of each left-out column, on the same 200k-session sample (same seed) the models use,
+    and Cramer's V (0 = unrelated to buying, 1 = decides it) for those and the kept categorical columns."""
+    df = load_sessions()
+    rates = pd.concat(
+        df.groupby(col)[config.TARGET].agg(rate="mean", sessions="size").reset_index(names="code").assign(column=col)
+        for col in DROPPED
+    )
+    rates["code"] = rates.code.astype(str)
+    rows = []
+    for col in DROPPED + ["Weekend", "VisitorType", "Month"]:
+        table = pd.crosstab(df[col], df[config.TARGET])
+        v = (chi2_contingency(table)[0] / (len(df) * (min(table.shape) - 1))) ** 0.5
+        rows.append({"column": col, "groups": len(table), "v": v, "decision": "Removed" if col in DROPPED else "Kept"})
+    return rates, pd.DataFrame(rows).sort_values("v"), {col: df[col].nunique() for col in DROPPED}
+
+
 X, y, n_train, X_test, _ = load_data()
 data = X.assign(**{config.TARGET: y}, Bought=y.map({1: "Bought", 0: "Did not buy"}))
 
@@ -173,7 +204,7 @@ with st.container(horizontal=True):
 
 view = st.segmented_control(
     "View",
-    ["Summary", "Purchase behaviour", "What drives purchases"],
+    ["Summary", "Purchase behaviour", "What drives purchases", "Feature selection"],
     default="Summary",
     key="dataset_view",
     required=True,
@@ -285,7 +316,7 @@ elif view == "Purchase behaviour":
         st.subheader("Revenue by month", anchor=False)
         st.altair_chart(month_chart, alt="Sessions per month, split by purchase")
 
-else:
+elif view == "What drives purchases":
     corr = correlations()
     left, right = st.columns(2)
 
@@ -348,3 +379,98 @@ else:
             alt="Heatmap of Spearman correlations between all numeric features and purchase",
         )
         st.caption("Dark squares = features that move together (redundant information)")
+
+
+else:  # Feature selection
+    rates, association, n_codes = dropped_columns()
+    with st.container(horizontal=True):
+        st.metric("Raw features", len(RAW_FEATURES) + len(DROPPED), border=True)
+        st.metric("Removed", f"-{len(DROPPED)}", border=True)
+        st.metric("Engineered", f"+{len(DERIVED)}", border=True)
+        st.metric("Used by the models", len(RAW_FEATURES) + len(DERIVED), border=True)
+
+    with st.container(border=True):
+        st.subheader("Removed: anonymous ID codes", anchor=False)
+        st.caption(
+            "OperatingSystems, Browser, Region and TrafficType are numbers standing for unnamed categories. If a code "
+            "told us something about buying, its purchase rate would stand out from the overall rate (dashed line). "
+            f"One-hot encoded, they would add {sum(n_codes.values())} columns. Codes with under 500 sessions are left "
+            "out of the charts: their rates are noise."
+        )
+        overall = y.mean()
+        cols = st.columns(2)
+        for i, col in enumerate(DROPPED):
+            part = rates[(rates.column == col) & (rates.sessions >= 500)]  # tiny codes give noisy rates
+            x = alt.X("code:N", title=f"{col} code", sort=sorted(part.code, key=int), axis=alt.Axis(labelAngle=0))
+            cols[i % 2].altair_chart(
+                alt.Chart(part, title=col)
+                .mark_bar(cornerRadiusEnd=3)
+                .encode(
+                    x=x,
+                    y=alt.Y(
+                        "rate:Q", title="Purchase rate", axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 0.3])
+                    ),
+                    tooltip=["code", alt.Tooltip("rate:Q", format=".1%"), alt.Tooltip("sessions:Q", format=",")],
+                )
+                + alt.Chart(pd.DataFrame({"rate": [overall]})).mark_rule(strokeDash=[4, 4]).encode(y="rate:Q"),
+                alt=f"Purchase rate for each {col} code, against the overall rate",
+            )
+        st.dataframe(
+            association,
+            hide_index=True,
+            column_config={
+                "column": "Column",
+                "groups": "Codes / groups",
+                "v": st.column_config.ProgressColumn(
+                    "Association with buying (Cramer's V)",
+                    format="%.3f",
+                    min_value=0,
+                    max_value=0.2,
+                    help="0 = buying rate is the same in every group; higher = the groups buy differently",
+                ),
+                "decision": "Decision",
+            },
+            alt="Association of each categorical column with buying, removed ID columns against kept columns",
+        )
+        st.caption(
+            "Region, TrafficType and OperatingSystems carry almost no signal. Browser carries a weak one, coming from "
+            "a few rare codes (6 and 7, about 3% of sessions); it was still removed because its 11 unnamed codes "
+            "cannot be interpreted or acted on. Weekend scores lower but is kept: one clear yes / no column. Month "
+            "and VisitorType are clearly related to buying."
+        )
+
+    with st.container(border=True):
+        st.subheader("Added: engineered features", anchor=False)
+        st.caption("Computed from the other columns of the same session, to give the models a clearer signal.")
+        path = Path("reports/evaluation/importance.csv")
+        rank = (
+            pd.read_csv(path).groupby("feature").importance.mean().rank(ascending=False).astype(int)
+            if path.exists()
+            else pd.Series(dtype=int)
+        )
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "Feature": DERIVED,
+                    "Formula": [MEANINGS[c] for c in DERIVED],
+                    "Why it can help": [WHY_ADDED[c] for c in DERIVED],
+                    "Median, buyers": [X.loc[y == 1, c].median() for c in DERIVED],
+                    "Median, non-buyers": [X.loc[y == 0, c].median() for c in DERIVED],
+                    "Importance rank": [rank.get(c) for c in DERIVED],
+                }
+            ),
+            hide_index=True,
+            column_config={
+                "Median, buyers": st.column_config.NumberColumn(format="%.3g"),
+                "Median, non-buyers": st.column_config.NumberColumn(format="%.3g"),
+                "Importance rank": st.column_config.NumberColumn(
+                    help=f"Out of {len(RAW_FEATURES) + len(DERIVED)} features, by permutation importance averaged "
+                    "over the four ensembles (1 = most important)"
+                ),
+            },
+            alt="Engineered features: formula, purpose, medians for buyers and non-buyers, importance rank",
+        )
+        st.caption(
+            "A big gap between the two medians means the feature separates buyers from non-buyers. Importance rank "
+            "shows how much the models actually used it."
+        )

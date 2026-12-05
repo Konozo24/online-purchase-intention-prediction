@@ -25,9 +25,9 @@ MONTHS = {
 }  # no Jan or Apr in the data
 VISITORS = {"Returning_Visitor": "Returning", "New_Visitor": "New", "Other": "Other"}
 PAGES = [  # (column, count label, time label)
-    ("Administrative", "Account pages", "Time on admin"),
-    ("Informational", "Info pages", "Time on info"),
-    ("ProductRelated", "Product pages", "Time on product"),
+    ("Administrative", "Account pages", "Time on account pages (min)"),
+    ("Informational", "Info pages", "Time on info pages (min)"),
+    ("ProductRelated", "Product pages", "Time on product pages (min)"),
 ]
 # Shown in friendlier units than the dataset stores: model value = shown value * factor
 UNITS = {
@@ -408,7 +408,10 @@ with form, st.container(border=True):
     effects = drivers(session).assign(shown=lambda d: d.effect * unit)
     effects = effects[effects.shown.abs() >= 0.5 * unit / 100].sort_values("shown", key=abs, ascending=False).head(8)
     if effects.empty:
-        st.info("This visitor looks like a typical visitor on every input.", icon=":material/info:")
+        st.info(
+            "No single input moves this prediction by more than half a point compared with a typical visitor.",
+            icon=":material/info:",
+        )
     else:
         effects["Effect"] = np.where(effects.shown > 0, "Raises", "Lowers")
         st.altair_chart(

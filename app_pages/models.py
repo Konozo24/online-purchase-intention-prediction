@@ -155,6 +155,36 @@ DESCRIPTIONS["m4"] = {
 }
 
 
+def setting_ranges(values):
+    """Readable groups for one hyperparameter's tried values: each value as is when there are few (layer sizes,
+    criterion), else 5 ranges, log-spaced when the values span over 20x (C, gamma, alpha). Returns a function that
+    labels one value, and the labels in order."""
+    if pd.api.types.is_bool_dtype(values) or not pd.api.types.is_numeric_dtype(values) or values.nunique() <= 6:
+
+        def missing(x):  # e.g. max_depth=None, stored as NaN
+            return x is None or (isinstance(x, float) and np.isnan(x))
+
+        def label(x):
+            if missing(x):
+                return "no limit"
+            return (
+                f"{x:g}" if isinstance(x, (int, float, np.number)) and not isinstance(x, (bool, np.bool_)) else str(x)
+            )
+
+        uniq = [x for x in dict.fromkeys(values.tolist()) if not missing(x)]
+        try:
+            uniq = sorted(uniq)
+        except TypeError:  # mixed types: keep the order they were tried in
+            pass
+        order = [label(x) for x in uniq] + (["no limit"] if any(missing(x) for x in values.tolist()) else [])
+        return label, list(dict.fromkeys(order))
+    lo, hi = float(values.min()), float(values.max())
+    edges = np.geomspace(lo, hi, 6) if lo > 0 and hi / lo > 20 else np.linspace(lo, hi, 6)
+    num = lambda x: f"{x:.0f}" if abs(x) >= 10 else f"{x:.2g}"  # noqa: E731
+    names = [f"{num(a)} to {num(b)}" for a, b in zip(edges[:-1], edges[1:])]
+    return (lambda x: names[int(np.clip(np.searchsorted(edges, x, side="right") - 1, 0, 4))]), names
+
+
 def tuning_info(name):
     """Small summary of a saved model's search. The file's modification time is part of the cache key, so a
     replaced or retrained model is read again instead of showing the old model's search."""
@@ -303,13 +333,17 @@ if view == "Performance":
             },
             alt=f"Test-set metrics of the {FAMILIES[ws]} models",
         )
+        shown = shown.assign(tier=shown.name.str.split(" · ").str[1])
         left, right = st.columns(2)
         for col, metric, title, fmt in [
             (left, "pr_auc", "PR-AUC (higher is better)", ".4f"),
             (right, "cost", "Cost (lower is better)", ",.0f"),
         ]:
             order = "descending" if metric == "pr_auc" else "ascending"  # best model on top
-            y = alt.Y("name:N", title=None, sort=alt.EncodingSortField(metric, order=order))
+            # Tier only ("ensemble optuna"): the family is in the page header, and full names get cut off
+            y = alt.Y(
+                "tier:N", title=None, sort=alt.EncodingSortField(metric, order=order), axis=alt.Axis(labelLimit=200)
+            )
             bars = (
                 alt.Chart(shown, title=title)
                 .mark_bar(cornerRadiusEnd=4)
@@ -702,6 +736,57 @@ if view == "Tuning":
                     "Every setting tried by random search and Optuna, grouped into ranges; each dot is the best score "
                     "in its range. The peak shows which share of features and which k suit the ensemble; orange "
                     "marks the range the final ensemble uses."
+                )
+
+            # SVM, MLP and trees: the best CV score in each range of every setting tried, so the chosen setting can be
+            # seen sitting at the peak (kNN has its own charts above)
+            for tier, tier_label in (("tuned", "Single model"), ("ensemble", "Ensemble")):
+                if ws == "m1":
+                    break
+                names = [n for n in (f"{ws}_{tier}", f"{ws}_{tier}_optuna") if n in searched]
+                same = [n for n in names if "scored by" not in searched[n]["method"]]  # one score scale: PR-AUC
+                if not same:
+                    continue
+                trials = pd.concat(searched[n]["table"].assign(Method=searched[n]["method"]) for n in same)
+                settings = [c for c in trials if c not in ("score", "Method") and trials[c].astype(str).nunique() > 1]
+                chosen = searched[same[0]]  # the tier's own model when it is scored by PR-AUC, else Optuna's
+                st.markdown(f"**{tier_label}: best CV PR-AUC in each range of each setting**")
+                cols = st.columns(3)
+                for i, field in enumerate(settings):
+                    label, order = setting_ranges(trials[field])
+                    best = (
+                        trials.assign(Range=trials[field].map(label))
+                        .groupby(["Range", "Method"])
+                        .score.max()
+                        .reset_index()
+                    )
+                    pick = label(chosen["params"].get(field))
+                    star = best[(best.Range == pick) & (best.Method == chosen["method"])]
+                    x = alt.X("Range:N", title=field, sort=order, axis=alt.Axis(labelAngle=-30, labelLimit=120))
+                    y = alt.Y("score:Q", title="Best CV PR-AUC", scale=alt.Scale(zero=False))
+                    cols[i % 3].altair_chart(
+                        alt.Chart(best)
+                        .mark_line(point=True)
+                        .encode(
+                            x=x,
+                            y=y,
+                            color=alt.Color("Method:N", title=None, legend=alt.Legend(orient="bottom")),
+                            tooltip=["Method", "Range", alt.Tooltip("score:Q", title="Best CV PR-AUC", format=".4f")],
+                        )
+                        + alt.Chart(star)
+                        .mark_point(shape="diamond", size=220, filled=True, color="black")
+                        .encode(x=x, y=y),
+                        alt=f"{tier_label}: best cross-validated PR-AUC in each range of {field}",
+                    )
+                note = (
+                    " The SVM's own search is left out: it scored settings by accuracy, a different scale."
+                    if len(same) < len(names)
+                    else ""
+                )
+                st.caption(
+                    "Every setting tried, grouped into ranges; each point is the best score in its range. Where the "
+                    "line peaks is the range that suits the model; the diamond marks the setting "
+                    f"{model_label(same[0])} uses.{note}"
                 )
 
 if view == "Explainability":
