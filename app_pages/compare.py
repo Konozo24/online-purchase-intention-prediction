@@ -10,10 +10,7 @@ from app_pages.common import EVAL_DIR, FAMILIES, load_results, model_label, repo
 from src import config
 
 st.title("Compare families", anchor=False)
-st.caption(
-    "Each family's best model (lowest test cost among its base, tuned and ensemble tiers), scored on the same "
-    "30,000 held-out sessions in one run of `python -m src.evaluate`."
-)
+st.caption("Each family's best model (its lowest-cost tier), scored on the same 30,000 held-out test sessions.")
 
 ev = report("metrics")
 scores = saved_scores()
@@ -50,7 +47,8 @@ fit_s = same.fit_s.where(same.cost == ev.cost[picks])
 t = (
     ev.loc[picks]
     .assign(fit_s=fit_s, family=[FAMILIES[n.split("_")[0]] for n in picks], name=[model_label(n) for n in picks])
-    .sort_values("cost")
+    # Best = lowest test cost; an exact cost tie goes to the higher PR-AUC (better ranking of buyers)
+    .sort_values(["cost", "pr_auc"], ascending=[True, False])
     .reset_index()
 )
 
@@ -78,126 +76,134 @@ gaps = pd.DataFrame(
     columns=["name", "gap", "lo", "hi"],
 )
 
-# ---------- takeaway ----------
-best, worst = t.iloc[0], t.iloc[-1]
-runner = gaps.iloc[0]
-facts = [
-    f"**Lowest test cost: {best['name']}**, {best.cost:,.0f} "
-    f"(95% interval {best.cost_lo:,.0f} to {best.cost_hi:,.0f}).",
-    f"It costs {1 - best.cost / worst.cost:.0%} less than the highest-cost family's best, {worst['name']} "
-    f"({worst.cost:,.0f}).",
-    (
-        f"Against the runner-up, {runner['name']}, the gap is {runner.gap:,.0f}, with a 95% interval of "
-        f"{runner.lo:,.0f} to {runner.hi:,.0f}: "
-        + (
-            "it includes 0, so the test set cannot tell the two apart."
-            if runner.lo <= 0
-            else "it stays above 0, so the lead is unlikely to be chance."
-        )
-    ),
-    f"Highest PR-AUC (ranking buyers above non-buyers): {t.loc[t.pr_auc.idxmax(), 'name']}, {t.pr_auc.max():.4f}.",
-]
-st.success("\n".join(f"- {f}" for f in facts), icon=":material/flag:")
+# Each model against the best one: tied if the paired 95% interval of the gap includes 0
+t = t.merge(gaps[["name", "gap", "lo", "hi"]], on="name", how="left").fillna({"gap": 0, "lo": 0, "hi": 0})
+t["verdict"] = np.where(t.index == 0, "Best model", np.where(t.lo <= 0, "Tied with best", "Clearly costs more"))
+# Same family order as the precision-recall legend, so each family keeps one colour across the page
+family_color = alt.Color("family:N", scale=alt.Scale(domain=list(t.family)), legend=None)
+y_axis = alt.Y("name:N", title=None, sort=list(t.name), axis=alt.Axis(labelLimit=250))
 
-# ---------- metrics ----------
+# ---------- verdict ----------
+best = t.iloc[0]
+st.success(
+    f"**Best model by test cost: {best['name']}** (cost {best.cost:,.0f}, PR-AUC {best.pr_auc:.3f}, "
+    f"recall {best.recall:.1%})",
+    icon=":material/trophy:",
+)
+
+st.dataframe(
+    t.assign(variant=t.model.str.split("_", n=1).str[1].str.replace("_", " "))[
+        ["family", "variant", "cost", "pr_auc", "auc", "recall", "precision", "f1", "acc", "threshold", "verdict"]
+    ],
+    hide_index=True,
+    column_config={
+        "family": "Family",
+        "variant": st.column_config.TextColumn("Best variant", help="The family's lowest-cost tier"),
+        "cost": st.column_config.NumberColumn(
+            "Cost", format="%d", help=f"{config.C_FN} x buyers missed + {config.C_FP} x wasted offers"
+        ),
+        "pr_auc": st.column_config.NumberColumn("PR-AUC", format="%.4f"),
+        "auc": st.column_config.NumberColumn("ROC-AUC", format="%.4f"),
+        "recall": st.column_config.NumberColumn("Recall", format="percent"),
+        "precision": st.column_config.NumberColumn("Precision", format="percent"),
+        "f1": st.column_config.NumberColumn("F1", format="%.4f"),
+        "acc": st.column_config.NumberColumn("Accuracy", format="percent"),
+        "threshold": st.column_config.NumberColumn("Cut-off", format="%.3f"),
+        "verdict": "Verdict",
+    },
+    alt="Test-set metrics of each family's best variant, best model first",
+)
+st.caption("Ranked by test cost, then PR-AUC. Verdict: from the paired bootstrap test in section 1.")
+
+# ---------- 1. cost ----------
 with st.container(border=True):
-    st.subheader("Performance metrics", anchor=False)
-    st.dataframe(
-        t[["name", "pr_auc", "auc", "recall", "precision", "f1", "acc", "cost", "threshold", "overfit_gap", "fit_s"]],
-        hide_index=True,
-        column_config={
-            "name": "Model",
-            "pr_auc": st.column_config.NumberColumn("PR-AUC", format="%.4f"),
-            "auc": st.column_config.NumberColumn("ROC-AUC", format="%.4f"),
-            "recall": st.column_config.NumberColumn("Recall", format="percent"),
-            "precision": st.column_config.NumberColumn("Precision", format="percent"),
-            "f1": st.column_config.NumberColumn("F1", format="%.4f"),
-            "acc": st.column_config.NumberColumn("Accuracy", format="percent"),
-            "cost": st.column_config.NumberColumn("Cost", format="%d", help=f"{config.C_FN} x FN + {config.C_FP} x FP"),
-            "threshold": st.column_config.NumberColumn("Cut-off", format="%.3f"),
-            "overfit_gap": st.column_config.NumberColumn(
-                "Train - test gap", format="%.4f", help="Train PR-AUC minus test PR-AUC; large = memorised"
-            ),
-            "fit_s": st.column_config.NumberColumn("Fit time (s)", format="%.0f"),
-        },
-        alt="Test-set metrics of each family's best model, lowest cost first",
+    st.subheader("1. Business cost", anchor=False)
+    st.caption(
+        f"The project's decision metric: {config.C_FN} x buyers missed + {config.C_FP} x wasted offers. "
+        "Lower is better. Whiskers: 95% bootstrap interval."
     )
-    cols = st.columns(2)
-    for i, (metric, title, fmt) in enumerate(
-        [
-            ("cost", "Cost (lower is better)", ",.0f"),
-            ("pr_auc", "PR-AUC (higher is better)", ".4f"),
-            ("recall", "Recall: buyers caught", ".1%"),
-            ("precision", "Precision: offers that reach a buyer", ".1%"),
-        ]
-    ):
-        y = alt.Y("name:N", title=None, sort=list(t.name))
-        bars = (
-            alt.Chart(t, title=title)
-            .mark_bar(cornerRadiusEnd=4)
+    t["label"] = [f"{r.cost:,.0f}" + (f"  (+{r.gap:,.0f})" if r.gap > 0 else "") for r in t.itertuples()]
+    bars = (
+        alt.Chart(t)
+        .mark_bar(cornerRadiusEnd=4)
+        .encode(
+            x=alt.X("cost:Q", title="Test cost"),
+            y=y_axis,
+            color=family_color,
+            tooltip=[
+                alt.Tooltip("name:N", title="Model"),
+                alt.Tooltip("cost:Q", format=",.0f"),
+                alt.Tooltip("gap:Q", title="Extra cost vs best", format="+,.0f"),
+                "verdict",
+            ],
+        )
+    )
+    whiskers = alt.Chart(t).mark_rule().encode(x="cost_lo:Q", x2="cost_hi:Q", y=y_axis)
+    labels = alt.Chart(t).mark_text(align="left", dx=6).encode(x="cost_hi:Q", y=y_axis, text="label:N")
+    st.altair_chart(bars + whiskers + labels, alt="Test cost of each family's best model, with 95% intervals")
+    st.caption("In brackets: extra cost against the best model.")
+
+    # Forest plot of the paired test: is each model's extra cost real, or could it be chance?
+    rest = t.iloc[1:].assign(
+        ci=lambda d: [f"{r.gap:+,.0f}  (95%: {r.lo:+,.0f} to {r.hi:+,.0f})" for r in d.itertuples()]
+    )
+    y_rest = alt.Y("name:N", title=None, sort=list(rest.name), axis=alt.Axis(labelLimit=250))
+    tip = [alt.Tooltip("name:N", title="Model"), alt.Tooltip("ci:N", title="Extra cost"), "verdict"]
+    st.altair_chart(
+        alt.layer(
+            alt.Chart().mark_rule(strokeDash=[4, 4], color="gray").encode(x=alt.datum(0)),
+            alt.Chart(rest)
+            .mark_rule(strokeWidth=3)
             .encode(
-                x=alt.X(f"{metric}:Q", title=None, scale=alt.Scale(zero=metric == "cost")),
-                y=y,
-                color=alt.Color("family:N", legend=None),
-                tooltip=[
-                    alt.Tooltip("name:N", title="Model"),
-                    alt.Tooltip(f"{metric}:Q", format=fmt),
-                    alt.Tooltip(f"{metric}_lo:Q", title="95% low", format=fmt),
-                    alt.Tooltip(f"{metric}_hi:Q", title="95% high", format=fmt),
-                ],
-            )
-        )
-        whiskers = alt.Chart(t).mark_rule(color="black").encode(x=f"{metric}_lo:Q", x2=f"{metric}_hi:Q", y=y)
-        cols[i % 2].altair_chart(bars + whiskers, alt=f"{title} of each family's best model, with 95% intervals")
+                x=alt.X(
+                    "lo:Q",
+                    title=f"Extra cost compared with {t.name[0]}",
+                    # room on the right for the labels
+                    scale=alt.Scale(domain=[min(rest.lo.min(), 0) - 300, rest.hi.max() * 1.6], nice=False),
+                ),
+                x2="hi:Q",
+                y=y_rest,
+                color=family_color,
+                tooltip=tip,
+            ),
+            alt.Chart(rest)
+            .mark_point(size=110, filled=True, opacity=1)
+            .encode(x="gap:Q", y=y_rest, color=family_color, tooltip=tip),
+            alt.Chart(rest).mark_text(align="left", dx=8, dy=-10).encode(x="hi:Q", y=y_rest, text="ci:N"),
+        ),
+        alt=f"Extra cost of each model compared with {t.name[0]}, with 95% paired bootstrap intervals",
+    )
     st.caption(
-        "Models are listed lowest cost first. Black whiskers: 95% bootstrap intervals (1,000 resamples of the test "
-        "sessions)."
+        "Paired bootstrap test: both models scored on the same 1,000 resampled test sets. A line crossing the "
+        "dashed 0 means the gap could be chance (tied); a line fully right of 0 means the model really costs more."
     )
 
-# ---------- paired test ----------
+# ---------- 2. ranking quality ----------
 with st.container(border=True):
-    st.subheader("Statistical significance test", anchor=False)
+    st.subheader("2. Ranking quality", anchor=False)
     st.caption(
-        f"Extra cost of each model compared with {best['name']}, on the same 1,000 resampled test sets. If the 95% "
-        "interval includes 0, the difference could be chance."
+        "Precision-recall curves: how well each model ranks buyers above non-buyers at every cut-off. Further "
+        "to the top right is better; dots mark the cut-off each model uses."
     )
-    gaps["verdict"] = np.where(gaps.lo > 0, "Clearly costs more", "Could be chance")
-    st.dataframe(
-        gaps,
-        hide_index=True,
-        column_config={
-            "name": "Model",
-            "gap": st.column_config.NumberColumn("Extra cost", format="%+,d"),
-            "lo": st.column_config.NumberColumn("95% low", format="%+,.0f"),
-            "hi": st.column_config.NumberColumn("95% high", format="%+,.0f"),
-            "verdict": "Verdict",
-        },
-        alt=f"Paired bootstrap cost gap of each model against {best['name']}",
-    )
-
-# ---------- precision-recall ----------
-with st.container(border=True):
-    st.subheader("Precision-recall curves", anchor=False)
-    lines = []
+    t["legend"] = [f"{r.name} (PR-AUC {r.pr_auc:.3f})" for r in t.itertuples()]
+    curves = []
     for r in t.itertuples():
         precision, recall, _ = precision_recall_curve(scores["y"], scores[r.model])
         keep = np.unique(np.linspace(0, len(recall) - 1, 300).astype(int))  # 300 points draw the same line
-        lines.append(pd.DataFrame({"Model": r.name, "Recall": recall[keep], "Precision": precision[keep]}))
-    dots = t.rename(columns={"name": "Model", "recall": "Recall", "precision": "Precision"})
-    color = alt.Color("Model:N", title=None, sort=list(t.name))
+        curves.append(pd.DataFrame({"Model": r.legend, "Recall": recall[keep], "Precision": precision[keep]}))
+    dots = t.rename(columns={"legend": "Model", "recall": "Recall", "precision": "Precision"})
+    color = alt.Color(
+        "Model:N", title=None, sort=list(t.legend), legend=alt.Legend(orient="bottom", columns=2, labelLimit=320)
+    )
+    x = alt.X("Recall:Q", scale=alt.Scale(domain=[0, 1]))
+    y = alt.Y("Precision:Q", scale=alt.Scale(domain=[0, 1]))
     st.altair_chart(
-        alt.Chart(pd.concat(lines))
-        .mark_line()
-        .encode(
-            x=alt.X("Recall:Q", scale=alt.Scale(domain=[0, 1])),
-            y=alt.Y("Precision:Q", scale=alt.Scale(domain=[0, 1])),
-            color=color,
-        )
+        alt.Chart(pd.concat(curves)).mark_line().encode(x=x, y=y, color=color)
         + alt.Chart(dots)
         .mark_point(size=90, filled=True)
         .encode(
-            x="Recall:Q",
-            y="Precision:Q",
+            x=x,
+            y=y,
             color=color,
             tooltip=[
                 "Model",
@@ -208,65 +214,31 @@ with st.container(border=True):
         ),
         alt="Precision-recall curves of each family's best model, with the cut-off each one uses marked",
     )
-    st.caption(
-        "A curve further to the top right is better at every cut-off. Dots mark the cut-off each model uses, chosen "
-        "on the validation set for the lowest cost."
-    )
 
-# ---------- robustness ----------
-sub = report("subgroups")
-ensembles = [f"{ws}_ensemble" for ws in FAMILIES if fresh(f"{ws}_ensemble")]
-if sub is not None and ensembles:
-    with st.container(border=True):
-        st.subheader("Subgroup analysis", anchor=False)
-        st.caption("The ensemble of each family, scored separately inside each group of test sessions.")
-        measures = {
-            "pr_auc": ("PR-AUC", ".3f"),
-            "missed_buyer_rate": ("Buyers missed", ".0%"),
-            "wasted_offer_rate": ("Non-buyers sent an offer", ".0%"),
-        }
-        metric = st.segmented_control(
-            "Measure",
-            list(measures),
-            format_func=lambda m: measures[m][0],
-            default="pr_auc",
-            key="compare_measure",
-            required=True,
+# ---------- 3. tie-breakers ----------
+with st.container(border=True):
+    st.subheader("3. Generalisation and training time", anchor=False)
+    st.caption("What separates models that cost about the same: how well they generalise, and how long they take.")
+    t["fit_min"] = t.fit_s / 60
+    for col, field, title, fmt in zip(
+        st.columns(2),
+        ["overfit_gap", "fit_min"],
+        ["Train - test PR-AUC gap (lower = generalises better)", "Training time, minutes"],
+        [".3f", ",.1f"],
+    ):
+        col.altair_chart(
+            alt.Chart(t, title=title)
+            .mark_bar(cornerRadiusEnd=4)
+            .encode(
+                x=alt.X(f"{field}:Q", title=None),
+                y=y_axis,
+                color=family_color,
+                tooltip=[alt.Tooltip("name:N", title="Model"), alt.Tooltip(f"{field}:Q", format=fmt)],
+            )
+            + alt.Chart(t)
+            .mark_text(align="left", dx=4)
+            .encode(x=f"{field}:Q", y=y_axis, text=alt.Text(f"{field}:Q", format=fmt)),
+            alt=f"{title} of each family's best model",
         )
-        label, fmt = measures[metric]
-        s = sub[sub.model.isin(ensembles)].assign(family=lambda d: d.model.str[:2].map(FAMILIES))
-        better_high = metric == "pr_auc"
-        shade = (s[metric] - s[metric].min()) / (s[metric].max() - s[metric].min())
-        s["ink"] = np.where((shade if better_high else 1 - shade) > 0.55, "white", "black")  # readable on dark cells
-        # One heatmap with "segment · group" rows: splitting a layered chart into rows trips a Vega-Lite bug
-        s["row"] = s.segment + " · " + s.group
-        base = alt.Chart().encode(
-            x=alt.X("family:N", title=None, sort=list(FAMILIES.values()), axis=alt.Axis(orient="top", labelAngle=0)),
-            y=alt.Y("row:N", title=None, sort=list(s.row.unique()), axis=alt.Axis(labelLimit=300)),
-        )
-        st.altair_chart(
-            alt.layer(
-                base.mark_rect().encode(
-                    color=alt.Color(
-                        f"{metric}:Q", title=label, scale=alt.Scale(scheme="blues", reverse=not better_high)
-                    ),
-                    tooltip=[
-                        "family",
-                        "segment",
-                        "group",
-                        "sessions",
-                        alt.Tooltip(f"{metric}:Q", title=label, format=fmt),
-                    ],
-                ),
-                base.mark_text(fontSize=12).encode(
-                    text=alt.Text(f"{metric}:Q", format=fmt),
-                    # A condition, not a second colour field: a field would clash with the cells' colour scale
-                    color=alt.condition("datum.ink == 'white'", alt.value("white"), alt.value("black")),
-                ),
-                data=s,
-            ),
-            alt=f"{label} of each family's ensemble in each visitor group",
-        )
-        small = s.drop_duplicates("group").query("sessions < 1000")
-        if not small.empty:
-            st.caption(f"Groups with under 1,000 test sessions ({', '.join(small.group)}) give less certain numbers.")
+    if t.fit_min.isna().any():
+        st.caption("No time bar: that model's training results come from a different run than the one evaluated.")

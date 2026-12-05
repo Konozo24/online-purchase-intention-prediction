@@ -86,6 +86,13 @@ def load_session(profile="Random"):
         Weekend=bool(s["Weekend"]),
         **{f"{c}_shown": round(s[c] / f, 2) for c, f in UNITS.items()},
     )
+    st.session_state.loaded = input_values()  # to tell later whether the inputs are still this real session
+
+
+def input_values():
+    """The inputs as the widgets hold them (durations in on-screen units)."""
+    keys = [f"{c}_shown" if c in UNITS else c for c in RAW_FEATURES]
+    return {k: st.session_state.get(k) for k in keys}
 
 
 @st.cache_data
@@ -238,7 +245,7 @@ def gauge(value, cutoff, svm=False):
     }
 
 
-saved = best_models()  # one model per member: their best tier by test cost
+saved = best_models()  # one model per member, their best tier; the overall best model first
 if not saved:
     st.error("No trained model found. Run `python -m src.train` first.", icon=":material/error:")
     st.stop()
@@ -251,11 +258,11 @@ if st.session_state.get("model") not in saved:  # e.g. a model picked before, wh
 heading, picker = st.columns([3, 1], vertical_alignment="bottom")  # top bar: title left, model picker right
 with heading:
     st.title("Will this visitor buy?", anchor=False)
-    st.caption("Pick a visitor profile or drag the sliders; the prediction below updates instantly.")
+    st.caption("Pick a visitor profile or change the inputs; the prediction updates instantly.")
 name = picker.selectbox(
     "Model",
     saved,
-    format_func=model_label,
+    format_func=lambda n: model_label(n) + (" (best)" if n == saved[0] else ""),
     key="model",
     help="Each member's best model (lowest test cost: 5 × missed buyers + wasted offers).",
 )
@@ -280,7 +287,7 @@ with form, st.container(border=True):
     st.subheader(":material/web: Pages viewed", anchor=False)
     for col, label, time_label in PAGES:
         a, b = st.columns(2)
-        a.slider(label, 0, slider_max(col), key=col)
+        a.number_input(label, min_value=0, max_value=slider_max(col), step=1, key=col)  # a count: type it, +/- 1
         duration = f"{col}_Duration"
         b.slider(
             time_label,
@@ -394,7 +401,8 @@ with result, st.container(border=True):
             )
         st.caption("Ranked by how the model responds to each change.")
 
-with result, st.container(border=True):
+# Under the inputs, so the right column keeps the decision and the other models' views together
+with form, st.container(border=True):
     st.subheader(":material/query_stats: What drives this prediction", anchor=False)
     unit = 100 if has_probability else 1  # probability changes in percentage points
     effects = drivers(session).assign(shown=lambda d: d.effect * unit)
@@ -419,4 +427,37 @@ with result, st.container(border=True):
     st.caption(
         "Each bar: how the prediction changes because this input differs from a typical visitor's. "
         "Inputs interact, so the bars don't add up exactly to the score."
+    )
+
+with result, st.container(border=True):
+    st.subheader(":material/compare_arrows: What the other models say", anchor=False)
+    # The true outcome is known only while the inputs are still the loaded test session, untouched
+    real = st.session_state.get("loaded") == input_values()
+    bought = bool(y_test.iloc[st.session_state.idx]) if real else None
+    if real:
+        st.markdown(f"Actual outcome of this real test visitor: **{'Bought' if bought else 'Did not buy'}**")
+    others = [n for n in saved if n != name]  # each other member's best model, scored on the same visitor
+    sends = 0
+    for other in others:
+        m = load_model(other)
+        if hasattr(m, "predict_proba"):
+            score = f"{m.predict_proba(X_input)[0, 1]:.0%} chance, cut-off {m.best_threshold_:.0%}"
+        else:  # SVM: a score, not a probability
+            score = f"score {m.decision_function(X_input)[0]:+.2f}, cut-off {m.best_threshold_:+.2f}"
+        send = int(m.predict(X_input)[0]) == 1
+        sends += send
+        verdict = ":green[**Send the offer**]" if send else ":gray[**Don't send**]"
+        if real:
+            mark = " :green[:material/check_circle: correct]" if send == bought else " :red[:material/cancel: wrong]"
+        else:
+            mark = ""
+        st.markdown(f"**{model_label(other)}**  \n{verdict} ({score}){mark}")
+    st.caption(
+        f"{sends} of {len(others)} other models would send the offer. Each model uses its own cut-off, tuned on the "
+        "validation set, so the same visitor can fall on different sides. "
+        + (
+            "One visitor is an example, not proof: the Compare page scores the models on 30,000."
+            if real
+            else "Load a visitor profile and leave the inputs as they are to see the real outcome."
+        )
     )

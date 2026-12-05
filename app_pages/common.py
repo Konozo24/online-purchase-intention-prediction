@@ -92,8 +92,11 @@ def best_models():
         res = load_results(ws)
         own = res[~res.index.str.endswith("_optuna") & res.index.isin(saved)] if not res.empty else res
         if not own.empty:
-            best.append(own.cost.idxmin())
-    return best
+            best.append(own.loc[own.cost.idxmin()].rename(own.cost.idxmin()))
+    if not best:
+        return []
+    # Overall best first, ranked as on the Compare page: lowest cost, then higher PR-AUC
+    return list(pd.DataFrame(best).sort_values(["cost", "pr_auc"], ascending=[True, False]).index)
 
 
 @st.cache_data
