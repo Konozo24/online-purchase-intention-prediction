@@ -60,7 +60,7 @@ These are the same for every workstream, so the results are comparable:
 | Class imbalance | no resampling; handled by the cost-tuned threshold |
 | Tuning budget | 3-fold CV on a 30k sample, PR-AUC; 25 trials (tuned), 12 (ensemble) |
 | Threshold | chosen on the validation split to minimise `5·FN + 1·FP` |
-| SVM row cap | 20,000 training rows (RBF SVC scales quadratically) |
+| Training rows | Same stratified training split for every workstream; m2 uses a Nyström RBF approximation |
 
 ## Project structure
 

@@ -18,9 +18,6 @@ VAL_SIZE = 0.15 / (1 - TEST_SIZE)  # 15% of all sessions, expressed as a share o
 TUNE_ROWS = 30_000
 TUNE_TRIALS = 25
 TUNE_TRIALS_ENSEMBLE = 12
-# shortcut: RBF SVC is O(n^2); cap M2 train rows, raise if you have time/RAM
-SVM_MAX_ROWS = 20_000
-
 # Each model's decision threshold is tuned to minimise C_FN * missed_buyers + C_FP * false_alarms on the validation
 # set. Use case: sessions flagged as buyers get a retargeting ad / offer. Missing a real buyer loses a sale, a
 # wasted ad costs little, so 5:1 is a stated assumption, not a fact.
