@@ -56,14 +56,11 @@ DESCRIPTIONS["m2"] = {
     "cutoff": "Pick the cut-off with the lowest business cost",
 
     "caption": (
-        "Nyström kernel approximation with 300 components is used "
-        "to approximate the RBF kernel, allowing LinearSVC to train "
-        "efficiently on the full shared fitting split. "
-        "Probability estimates are obtained using sigmoid calibration. "
-        "The SVM's own searches score settings by average precision "
-        "(PR-AUC) and select the lowest-cost decision threshold "
-        "using validation data. "
-        "All hyperparameter searches use 3-fold cross-validation."
+        "Nyström approximates the RBF kernel for efficient LinearSVC training. "
+        "Sigmoid calibration provides probability estimates. "
+        "Random Search uses mean cross-validation average precision; "
+        "the decision threshold is selected separately on validation data "
+        "to minimise estimated business cost."
     ),
 
     "tiers": pd.DataFrame(
@@ -88,8 +85,8 @@ DESCRIPTIONS["m2"] = {
                 "Nyström RBF features, probabilities averaged",
                 "Random search, scored by average precision: "
                 "C, gamma, number of SVMs, "
-                "share of rows (50%, 70% or 90%), "
-                "with or without replacement",
+                "sample proportion, bootstrap and Nyström components "
+                "(see the saved search for the actual settings tried)",
                 str(config.TUNE_TRIALS_ENSEMBLE),
             ],
             [
@@ -219,7 +216,7 @@ def _tuning_info(path, modified_time):
     kind = type(search).__name__
     if kind not in SEARCHES:
         return {"method": "No tuning", "threshold": None}
-    # Name the score when it is not PR-AUC (the SVM's own searches use accuracy)
+    # Name the score when it is not average precision
     scoring = getattr(search, "scoring", "average_precision")
     method = SEARCHES[kind] if scoring == "average_precision" else f"{SEARCHES[kind]} (scored by {scoring})"
     if kind == "OptunaSearch":
@@ -248,6 +245,404 @@ def test_scores(name, up_to_date):
     if up_to_date and name in saved:
         return saved["y"], saved[name], float(saved[f"cut_{name}"])
     return _predict_scores(name)
+
+
+
+# ==========================================
+# SVM-only simplified presentation
+# ==========================================
+
+SVM_LABELS = {
+    "m2_base": "Base",
+    "m2_tuned": "Tuned",
+    "m2_ensemble": "Ensemble",
+    "m2_tuned_optuna": "Tuned (Optuna)",
+    "m2_ensemble_optuna": "Ensemble (Optuna)",
+}
+
+SVM_PARAM_LABELS = {
+    "C": "C (regularisation)",
+    "gamma": "Gamma (RBF coefficient)",
+    "n_estimators": "Number of members",
+    "max_samples": "Sample proportion",
+    "bootstrap": "Sampling with replacement",
+    "n_components": "Nyström components",
+    "class_weight": "Class weights",
+}
+
+
+def svm_format_param(key, value):
+    if isinstance(value, (bool, np.bool_)):
+        return "True" if value else "False"
+    if key == "max_samples" and isinstance(value, (float, np.floating)):
+        return f"{value:.0%}"
+    if isinstance(value, (float, np.floating)):
+        return f"{value:.6g}"
+    return str(value)
+
+
+SVM_METRIC_COLUMNS = {
+    "auc": "ROC-AUC",
+    "pr_auc": "PR-AUC",
+    "acc": "Accuracy",
+    "precision": "Precision",
+    "recall": "Recall",
+    "f1": "F1-score",
+    "cost": "Business cost",
+    "threshold": "Cut-off",
+    "train_pr_auc": "Train PR-AUC",
+    "overfit_gap": "Train–test gap",
+    "fit_s": "Fit time (s)",
+}
+
+
+def svm_metrics_table(shown, model_names):
+    """Build the display table using current results and matching evaluation reports."""
+    d = shown.set_index("model").reindex(model_names)
+    d = d.reindex(columns=list(SVM_METRIC_COLUMNS))
+    d = d.rename(index=SVM_LABELS, columns=SVM_METRIC_COLUMNS)
+    return d.rename_axis("Model").reset_index()
+
+
+def svm_style_metrics(table):
+    """Highlight best observed values; do not rank thresholds or training gaps."""
+    higher = ["ROC-AUC", "PR-AUC", "Accuracy", "Precision", "Recall", "F1-score"]
+    lower = ["Business cost", "Fit time (s)"]
+    best_style = "background-color: #D1FAE5; color: #065F46; font-weight: bold;"
+    return (
+        table.style.format({
+            "ROC-AUC": "{:.4f}",
+            "PR-AUC": "{:.4f}",
+            "Accuracy": "{:.2%}",
+            "Precision": "{:.2%}",
+            "Recall": "{:.2%}",
+            "F1-score": "{:.4f}",
+            "Business cost": "{:,.0f}",
+            "Cut-off": "{:.4f}",
+            "Train PR-AUC": "{:.4f}",
+            "Train–test gap": "{:.4f}",
+            "Fit time (s)": "{:.1f}",
+        }, na_rep="—")
+        .highlight_max(subset=higher, props=best_style)
+        .highlight_min(subset=lower, props=best_style)
+    )
+
+
+@st.cache_data(show_spinner="Scoring saved SVM on the test set...", max_entries=10)
+def svm_live_scores(name, modified_time):
+    """Cache test predictions by the saved model's modification time."""
+    *_, X_test, y_test = load_data()
+    model = load_model(name)
+    return np.asarray(y_test, dtype=bool), np.asarray(model_scores(model, X_test), dtype=float), float(model.best_threshold_)
+
+
+def svm_score_data(name, results, fresh, saved, allow_predict=False):
+    """Use matching saved predictions or score the existing model without fitting it."""
+    def checked(y, scores, cutoff):
+        y = np.asarray(y, dtype=bool).ravel()
+        scores = np.asarray(scores, dtype=float).ravel()
+        cutoff = float(cutoff)
+        if not len(y) or len(y) != len(scores) or not np.isfinite(scores).all() or not np.isfinite(cutoff):
+            return None
+        pred = scores >= cutoff
+        cost = config.C_FN * int((y & ~pred).sum()) + config.C_FP * int((~y & pred).sum())
+        row = results.loc[name]
+        if not np.isclose(cutoff, float(row["threshold"]), atol=0.000051, rtol=0):
+            return None
+        if not np.isclose(cost, float(row["cost"]), atol=0.001, rtol=0):
+            return None
+        return y, scores, cutoff
+
+    if name in fresh and saved is not None and all(k in saved for k in ("y", name, f"cut_{name}")):
+        data = checked(saved["y"], saved[name], saved[f"cut_{name}"])
+        if data is not None:
+            return data
+    path = config.SAVED_DIR / f"{name}.joblib"
+    if allow_predict and path.exists():
+        return checked(*svm_live_scores(name, path.stat().st_mtime_ns))
+    return None
+
+
+def svm_performance(results, shown, stale, fresh):
+    """SVM metrics, precision-recall curves and threshold diagnostics."""
+    names = [name for name in SVM_LABELS if name in results.index]
+    with st.container(border=True):
+        st.subheader("Performance metrics", anchor=False)
+        if not names:
+            st.info("No SVM results found.")
+            return
+        table = svm_metrics_table(shown, names)
+        st.dataframe(svm_style_metrics(table), hide_index=True)
+
+    saved = saved_scores()
+    datasets = {}
+    with st.container(border=True):
+        st.subheader("Precision-recall curves on the test set", anchor=False)
+        for name in names:
+            data = svm_score_data(name, results, fresh, saved)
+            if data is not None:
+                datasets[name] = data
+        missing = [name for name in names if name not in datasets]
+        can_score = [name for name in missing if (config.SAVED_DIR / f"{name}.joblib").exists()]
+        if can_score and st.checkbox("Load missing curves from saved models", key="svm_load_missing_curves"):
+            for name in can_score:
+                try:
+                    data = svm_score_data(name, results, fresh, saved, allow_predict=True)
+                except Exception as exc:
+                    st.warning(f"{SVM_LABELS[name]}: {exc}")
+                    continue
+                if data is not None:
+                    datasets[name] = data
+        missing = [SVM_LABELS[n] for n in names if n not in datasets]
+        if missing:
+            st.caption("Matching test predictions unavailable: " + ", ".join(missing))
+        lines, points = [], []
+        for name in names:
+            if name not in datasets:
+                continue
+            y, scores, cut = datasets[name]
+            if np.unique(y).size < 2:
+                continue
+            precision, recall, _ = precision_recall_curve(y, scores)
+            keep = np.unique(np.linspace(0, len(recall) - 1, min(600, len(recall))).astype(int))
+            label = SVM_LABELS[name]
+            lines.append(pd.DataFrame({"Model": label, "Recall": recall[keep],
+                                       "Precision": precision[keep], "Order": keep}))
+            pred = scores >= cut
+            tp = int((y & pred).sum())
+            points.append({"Model": label, "Recall": tp / int(y.sum()),
+                           "Precision": tp / int(pred.sum()) if pred.any() else 0.0,
+                           "Cut-off": cut})
+        if lines:
+            color = alt.Color("Model:N", title=None, scale=alt.Scale(
+                domain=list(SVM_LABELS.values()),
+                range=["#64748B", "#0072B2", "#009E73", "#E69F00", "#CC79A7"],
+            ), legend=alt.Legend(orient="bottom"))
+            x = alt.X("Recall:Q", scale=alt.Scale(domain=[0, 1]))
+            yy = alt.Y("Precision:Q", scale=alt.Scale(domain=[0, 1]))
+            curves = alt.Chart(pd.concat(lines, ignore_index=True)).mark_line(strokeWidth=2).encode(
+                x=x, y=yy, color=color, order=alt.Order("Order:Q"),
+                tooltip=["Model", alt.Tooltip("Recall:Q", format=".2%"),
+                         alt.Tooltip("Precision:Q", format=".2%")],
+            )
+            dots = alt.Chart(pd.DataFrame(points)).mark_point(size=100, filled=True).encode(
+                x=x, y=yy, color=color, tooltip=["Model", alt.Tooltip("Cut-off:Q", format=".4f"),
+                    alt.Tooltip("Recall:Q", format=".2%"), alt.Tooltip("Precision:Q", format=".2%")],
+            )
+            st.altair_chart((curves + dots).properties(height=310))
+        else:
+            st.info("No matching precision-recall data available.")
+
+    with st.container(border=True):
+        st.subheader("Threshold analysis and confusion matrix", anchor=False)
+        available = [n for n in names if n in datasets or (config.SAVED_DIR / f"{n}.joblib").exists()]
+        if not available:
+            st.info("No saved SVM models or matching predictions available.")
+            return
+        default = available.index("m2_ensemble") if "m2_ensemble" in available else 0
+        pick = st.selectbox("Model", available, index=default, format_func=SVM_LABELS.get,
+                            key="svm_threshold_model")
+        data = datasets.get(pick)
+        if data is None:
+            try:
+                data = svm_score_data(pick, results, fresh, saved, allow_predict=True)
+            except Exception as exc:
+                st.warning(f"Could not load {SVM_LABELS[pick]}: {exc}")
+                return
+        if data is None:
+            st.warning("The saved predictions or model do not match the current results table.")
+            return
+        y, scores, cut = data
+        # The threshold already selected on validation is never changed here.
+        cuts = np.unique(np.r_[np.quantile(scores, np.linspace(0, 1, 201)), cut,
+                               np.nextafter(scores.max(), np.inf)])
+        fn_cost = config.C_FN * np.array([(y & (scores < c)).sum() for c in cuts])
+        fp_cost = config.C_FP * np.array([(~y & (scores >= c)).sum() for c in cuts])
+        curve = pd.DataFrame({"Cut-off": cuts, "Total cost": fn_cost + fp_cost,
+                              "Missed buyer cost": fn_cost, "Wasted offer cost": fp_cost})
+        long = curve.melt("Cut-off", var_name="Cost type", value_name="Cost")
+        pred = scores >= cut
+        tn, fp, fn, tp = [int(a.sum()) for a in (~y & ~pred, ~y & pred, y & ~pred, y & pred)]
+        cost = config.C_FN * fn + config.C_FP * fp
+        col1, col2 = st.columns(2)
+        col1.metric("Validation-selected cut-off", f"{cut:.4f}")
+        col2.metric("Test business cost", f"{cost:,}")
+        # Decision scores (old uncalibrated SVMs) may be negative; do not format as probabilities.
+        x = alt.X("Cut-off:Q", title="Decision cut-off", scale=alt.Scale(zero=False))
+        lines = alt.Chart(long).mark_line(interpolate="step-before", strokeWidth=2).encode(
+            x=x, y=alt.Y("Cost:Q", title="Cost units", scale=alt.Scale(zero=True)),
+            color=alt.Color("Cost type:N", title=None, legend=alt.Legend(orient="bottom"),
+                scale=alt.Scale(domain=["Total cost", "Missed buyer cost", "Wasted offer cost"],
+                                range=["#0072B2", "#E69F00", "#009E73"])),
+            tooltip=["Cost type", alt.Tooltip("Cut-off:Q", format=".4f"), alt.Tooltip("Cost:Q", format=",")],
+        )
+        selected = pd.DataFrame({"Cut-off": [cut], "Cost": [cost], "Label": ["Validation-selected cut-off"]})
+        rule = alt.Chart(selected).mark_rule(color="#64748B", strokeDash=[5, 4]).encode(x=x, tooltip=["Label", "Cut-off"])
+        dot = alt.Chart(selected).mark_point(color="#0072B2", filled=True, size=100).encode(
+            x=x, y="Cost:Q", tooltip=["Label", alt.Tooltip("Cost:Q", format=",")])
+        st.altair_chart((lines + rule + dot).properties(height=280, title="Test cost by decision cut-off"))
+
+        st.markdown("**Confusion matrix**")
+        cells = pd.DataFrame({"Actual": ["Non-buyer", "Non-buyer", "Buyer", "Buyer"],
+                              "Predicted": ["Non-buyer", "Buyer", "Non-buyer", "Buyer"],
+                              "Type": ["TN", "FP", "FN", "TP"], "Sessions": [tn, fp, fn, tp]})
+        cells["Label"] = cells.apply(lambda r: f"{r['Type']}: {r['Sessions']:,}", axis=1)
+        cells["Share"] = cells.Sessions / len(y)
+        grid = alt.Chart(cells).encode(
+            x=alt.X("Predicted:N", sort=["Non-buyer", "Buyer"], axis=alt.Axis(orient="top", labelAngle=0)),
+            y=alt.Y("Actual:N", sort=["Non-buyer", "Buyer"]),
+        )
+        rect = grid.mark_rect().encode(color=alt.Color("Sessions:Q", scale=alt.Scale(scheme="blues"), legend=None),
+                                      tooltip=["Actual", "Predicted", "Type", "Sessions"])
+        labels = grid.mark_text(fontSize=15, fontWeight="bold").encode(text="Label:N",
+            color=alt.condition(alt.datum.Share > 0.3, alt.value("white"), alt.value("black")))
+        st.altair_chart((rect + labels).properties(height=190))
+
+
+def svm_tuning(results):
+    """Explain the procedure, then read the actual settings and scores from saved models."""
+    with st.container(border=True):
+        st.subheader("Training pipeline", anchor=False)
+        st.mermaid_chart(
+            f"""flowchart LR
+    A["{config.SAMPLE_ROWS / 1000:g}k sessions"] --> B["Split 70 / 15 / 15"]    
+    B --> C["Fill gaps:<br/>median / most frequent"]
+    C --> D["StandardScaler<br/>+ one-hot encoding"]
+    D --> E["Nyström RBF<br/>approximation"]
+    E --> F["Fit calibrated LinearSVC<br/>or SVM ensemble"]
+    F --> G["Validation cut-off:<br/>minimise {config.C_FN} FN + {config.C_FP} FP"]
+    G --> H["Held-out test<br/>evaluation"]""",
+            alt="Training pipeline for the workstream's own SVM configurations",
+        )
+        st.dataframe(pd.DataFrame([
+            ["Base", "Calibrated LinearSVC", "Default settings", "—"],
+            ["Tuned", "Calibrated LinearSVC", "Random Search (3-fold CV)", str(config.TUNE_TRIALS)],
+            ["Ensemble", "Bagging of calibrated LinearSVC", "Random Search (3-fold CV)", str(config.TUNE_TRIALS_ENSEMBLE)],
+        ], columns=["Model", "Classifier", "Hyperparameter search", "Trials"]), hide_index=True)
+
+    searches = {
+        n: tuning_info(n)
+        for n in ("m2_tuned", "m2_ensemble", "m2_tuned_optuna", "m2_ensemble_optuna")
+        if n in results.index
+    }
+    own = {n: i for n, i in searches.items()
+           if not n.endswith("_optuna") and i and "scores" in i}
+    with st.container(border=True):
+        st.subheader("Search summary", anchor=False)
+        if not own:
+            st.info("No readable saved SVM search results. Train Tuned or Ensemble first.")
+            return
+        rows = []
+        for n, info in own.items():
+            scores = np.asarray(info["scores"], dtype=float)
+            valid = np.isfinite(scores)
+            rows.append({
+                "Model": SVM_LABELS[n],
+                "Method": info["method"],
+                "Trials": len(scores),
+                "Best CV score": info["best"],
+                "Best at trial": int(np.argmax(np.where(valid, scores, -np.inf))) + 1 if valid.any() else None,
+            })
+        st.dataframe(
+            pd.DataFrame(rows), hide_index=True,
+            column_config={"Best CV score": st.column_config.NumberColumn(format="%.4f")},
+        )
+        st.markdown("**Selected hyperparameters**")
+        params = []
+        for n, info in own.items():
+            for key, value in info["params"].items():
+                params.append({
+                    "Model": SVM_LABELS[n],
+                    "Hyperparameter": SVM_PARAM_LABELS.get(key, key),
+                    "Selected value": svm_format_param(key, value),
+                })
+        if params:
+            st.dataframe(pd.DataFrame(params), hide_index=True)
+
+    with st.expander("Individual trials and search comparison"):
+        available = {n: i for n, i in searches.items() if i and "scores" in i}
+        chosen = st.selectbox(
+            "Choose a saved search", list(available),
+            format_func=lambda n: SVM_LABELS[n], key="svm_trial_search"
+        )
+        info = available[chosen]
+        scores = np.asarray(info["scores"], dtype=float)
+        d = pd.DataFrame({"Trial": np.arange(1, len(scores) + 1), "CV score": scores})
+        d = d[np.isfinite(d["CV score"])].copy()
+        if not d.empty:
+            d["Status"] = np.where(d["CV score"] == d["CV score"].max(), "Best observed", "Other trials")
+            st.altair_chart(
+                alt.Chart(d, title=f"{SVM_LABELS[chosen]}: individual trial scores")
+                .mark_point(filled=True, size=90)
+                .encode(
+                    x=alt.X("Trial:O", title="Trial"),
+                    y=alt.Y("CV score:Q", scale=alt.Scale(zero=False)),
+                    color=alt.Color(
+                        "Status:N",
+                        scale=alt.Scale(domain=["Best observed", "Other trials"],
+                                        range=["#D55E00", "#0072B2"]),
+                    ),
+                    tooltip=["Trial", alt.Tooltip("CV score:Q", format=".4f"), "Status"],
+                ).properties(height=200)
+            )
+        table = info["table"].copy()
+        if "Trial" not in table.columns:
+            table.insert(0, "Trial", np.arange(1, len(table) + 1))
+        st.dataframe(table, hide_index=True)
+
+
+def svm_explainability(fresh):
+    """Show one feature importance chart and optional subgroup details."""
+    final = "m2_ensemble"
+    imp = report("importance")
+    sub = report("subgroups")
+    prof = report("error_profiles")
+    with st.container(border=True):
+        st.subheader("Top 5 feature importance", anchor=False)
+        st.caption("Model: Ensemble SVM")
+        if final not in fresh or imp is None or not (imp.model == final).any():
+            st.info("No matching feature importance report. Run the project's evaluation command "
+                    "if you need updated explainability results.")
+        else:
+            top = imp[imp.model == final].nlargest(5, "importance").copy()
+            chart = alt.Chart(top).mark_bar(cornerRadiusEnd=4).encode(
+                x=alt.X("importance:Q", title="Decrease in average precision", scale=alt.Scale(zero=True)),
+                y=alt.Y("feature:N", title=None, sort=list(top.feature)),
+                color=alt.value("#0072B2"),
+                tooltip=["feature", alt.Tooltip("importance:Q", format=".4f"),
+                         alt.Tooltip("std:Q", format=".4f")],
+            ).properties(height=200)
+            st.altair_chart(chart)
+            with st.expander("Full feature importance table"):
+                st.dataframe(
+                    imp[imp.model == final].drop(columns="model").sort_values("importance", ascending=False),
+                    hide_index=True,
+                )
+    with st.expander("Error analysis"):
+        if final not in fresh or sub is None or not (sub.model == final).any():
+            st.info("No matching subgroup evaluation report.")
+        else:
+            groups = sub[sub.model == final].copy()
+            choices = list(groups.segment.dropna().unique())
+            if choices:
+                segment = st.selectbox("Choose a visitor group", choices, key="svm_error_segment")
+                part = groups[groups.segment == segment]
+                rates = part.rename(columns={
+                    "missed_buyer_rate": "Missed buyers",
+                    "wasted_offer_rate": "Wasted offers",
+                }).melt(["group", "sessions"], ["Missed buyers", "Wasted offers"], "Error", "Rate")
+                st.altair_chart(
+                    alt.Chart(rates).mark_bar().encode(
+                        x=alt.X("group:N", title=segment, axis=alt.Axis(labelAngle=-25)),
+                        xOffset="Error:N",
+                        y=alt.Y("Rate:Q", title="Error rate", axis=alt.Axis(format="%"),
+                                scale=alt.Scale(domain=[0, 1])),
+                        color=alt.Color("Error:N", title=None),
+                        tooltip=["group", "sessions", "Error", alt.Tooltip("Rate:Q", format=".1%")],
+                    ).properties(height=220)
+                )
+        if final in fresh and prof is not None and (prof.model == final).any():
+            st.dataframe(prof[prof.model == final].drop(columns="model"), hide_index=True)
 
 
 st.title("Models", anchor=False)
@@ -280,7 +675,16 @@ view = st.segmented_control(
     label_visibility="collapsed",
 )
 
-if view == "Performance":
+# The existing pages below remain intact for the other three workstreams.
+if ws == "m2":
+    if view == "Performance":
+        svm_performance(results, shown, stale, fresh)
+    elif view == "Tuning":
+        svm_tuning(results)
+    elif view == "Explainability":
+        svm_explainability(fresh)
+
+if view == "Performance" and ws != "m2":
     # ---------- metrics ----------
     with st.container(border=True):
         st.subheader("Performance metrics", anchor=False)
@@ -308,7 +712,8 @@ if view == "Performance":
                     f"{label}: Optuna's cost {results.cost[b]:,.0f} vs {results.cost[a]:,.0f} with the "
                     f"workstream's own search, in {results.fit_s[b] / results.fit_s[a]:.0%} of the fit time."
                 )
-        st.success("\n".join(f"- {f}" for f in facts), icon=":material/flag:")
+        if ws != "m2":
+            st.success("\n".join(f"- {f}" for f in facts), icon=":material/flag:")
 
         st.dataframe(
             shown[
@@ -377,11 +782,14 @@ if view == "Performance":
             )
             whiskers = alt.Chart(shown).mark_rule(color="black").encode(x=f"{metric}_lo:Q", x2=f"{metric}_hi:Q", y=y)
             col.altair_chart(bars + whiskers, alt=f"{title} of each {FAMILIES[ws]} model, with 95% bootstrap intervals")
-        st.caption(
-            "Black whiskers: 95% bootstrap intervals (1,000 resamples of the test sessions). Overlapping whiskers mean "
-            "the difference between two models could be chance. Fit times come from separate runs, so they depend on "
-            "what else the computer was doing."
-        )
+        if ws != "m2":
+            st.caption(
+                "Black whiskers: 95% bootstrap intervals (1,000 resamples of the test sessions). Overlapping whiskers mean "
+                "the difference between two models could be chance. Fit times come from separate runs, so they depend on "
+                "what else the computer was doing."
+            )
+        else:
+            st.caption("Black whiskers: 95% bootstrap intervals")
 
         # Precision-recall curves, from the test scores src/evaluate.py saved (only models it scored as they are now)
         saved = saved_scores()
@@ -423,10 +831,11 @@ if view == "Performance":
                 ),
                 alt=f"Precision-recall curves of the {FAMILIES[ws]} models, with each model's chosen cut-off marked",
             )
-            st.caption(
-                "A curve further to the top right is better at every cut-off. Dots mark where each model actually "
-                "operates, at the cut-off chosen for the lowest cost: high recall, because missed buyers cost the most."
-            )
+            if ws != "m2":
+                st.caption(
+                    "A curve further to the top right is better at every cut-off. Dots mark where each model actually "
+                    "operates, at the cut-off chosen for the lowest cost: high recall, because missed buyers cost the most."
+                )
 
     # ---------- cut-off and confusion matrix ----------
     with st.container(border=True):
@@ -500,6 +909,7 @@ if view == "Performance":
                     delta_color="inverse",
                     border=True,
                 )
+
             n_scores = len(np.unique(s))
             steps = (
                 f" This model gives only {n_scores} different scores (e.g. k neighbours vote in steps of 1/k), "
@@ -507,11 +917,12 @@ if view == "Performance":
                 if n_scores <= 20
                 else ""
             )
-            st.caption(
-                "Lowering the cut-off sends more offers: fewer missed buyers but more wasted offers. The cut-off is "
-                "picked on the validation set, so a small gap to the test-set best means the choice carries over to "
-                "new sessions." + steps
-            )
+            if ws != "m2":
+                st.caption(
+                    "Lowering the cut-off sends more offers: fewer missed buyers but more wasted offers. The cut-off is "
+                    "picked on the validation set, so a small gap to the test-set best means the choice carries over to "
+                    "new sessions." + steps
+                )
 
             pred = s >= cut  # same rule the threshold wrapper uses in predict()
             cm = np.array([[(~y & ~pred).sum(), (~y & pred).sum()], [(y & ~pred).sum(), (y & pred).sum()]])
@@ -549,7 +960,7 @@ if view == "Performance":
                 st.metric("Wasted offers (FP)", f"{fp:,}", border=True)
                 st.metric("Correctly skipped (TN)", f"{tn:,}", border=True)
 
-if view == "Tuning":
+if view == "Tuning" and ws != "m2":
     # ---------- how it trains ----------
     with st.container(border=True):
         st.subheader("Training pipeline", anchor=False)
@@ -806,7 +1217,7 @@ if view == "Tuning":
                     f"{model_label(same[0])} uses.{note}"
                 )
 
-if view == "Explainability":
+if view == "Explainability" and ws != "m2":
     final = f"{ws}_ensemble"
     sub, prof, imp = report("subgroups"), report("error_profiles"), report("importance")
     shap_values = report("shap")

@@ -144,7 +144,7 @@ CHANGE_TEXT = {
 }
 
 
-def top_steps(session, n=3):
+def top_steps(session, n=3, include_all=False):
     """Score the session once per action (one predict call) and return up to n that raise the score, best first."""
     copies, rows = [], []
     for step, (how, changes) in NUDGES.items():
@@ -165,7 +165,9 @@ def top_steps(session, n=3):
     X_steps = add_derived_features(pd.concat(copies, ignore_index=True))[FEATURES]
     new = model.predict_proba(X_steps)[:, 1] if has_probability else model.decision_function(X_steps)
     out = pd.DataFrame(rows).assign(new=new, gain=new - p)
-    return out[out.gain >= 0.005].nlargest(n, "gain")  # under half a point is noise, not a recommendation
+    if include_all:
+        return out.sort_values("gain", ascending=False)
+    return out[out.gain >= 0.005].nlargest(n, "gain")  # original recommendation filter
 
 
 def apply_step(new_values):
@@ -351,11 +353,25 @@ session = session.astype(X_test[RAW_FEATURES].dtypes.to_dict())
 X_input = add_derived_features(session)[FEATURES]
 p = float(model.predict_proba(X_input)[0, 1] if has_probability else model.decision_function(X_input)[0])
 prediction = int(model.predict(X_input)[0])  # uses the model's own cost-tuned cut-off
+is_svm = name.startswith("m2_")
 
 
+# SVM has a simpler prediction display; all other families retain their original gauge.
 with result, st.container(border=True):
     st.caption(f":material/model_training: {model_label(name)}")
-    if has_probability:
+    if is_svm:
+        st.subheader("Purchase prediction", anchor=False)
+        a, b = st.columns(2)
+        if has_probability:
+            a.metric("Estimated purchase probability", f"{p:.1%}")
+            b.metric("Decision threshold", f"{cutoff:.2%}")
+            st.progress(float(np.clip(p, 0, 1)))
+            st.caption("Estimated probability, not a guarantee that this visitor will purchase.")
+        else:
+            a.metric("Decision score", f"{p:+.3f}")
+            b.metric("Decision threshold", f"{cutoff:+.3f}")
+            st.caption("This saved SVM returns a decision score, not a probability.")
+    elif has_probability:
         st.echarts_chart(gauge(p, cutoff), height=300, alt=f"Gauge: {p:.0%} chance of buying")
         st.caption(f"Orange zone starts at the model's cut-off ({cutoff:.0%}).")
     else:
@@ -365,48 +381,94 @@ with result, st.container(border=True):
 
 with result, st.container(border=True):
     st.subheader(":material/lightbulb: Recommended action", anchor=False)
-    # The model's cut-off is tuned to minimise 5 x missed buyers + wasted offers, so it alone makes the call
+    # Preserve the original model decision, not a new marketing policy.
     if prediction == 1:
         st.success(
-            "Above the cut-off: a missed buyer would cost more than a wasted offer.",
+            ("The visitor exceeds the cost-optimised decision threshold. "
+             "Under the project's classification-cost rule, send the offer.")
+            if is_svm else "Above the cut-off: a missed buyer would cost more than a wasted offer.",
             title="Send the offer",
             icon=":material/campaign:",
         )
     else:
         st.info(
-            "Below the cut-off: the offer is more likely to be wasted than to win a buyer.",
+            ("The visitor is below the cost-optimised decision threshold. "
+             "Under the project's classification-cost rule, do not send an offer.")
+            if is_svm else "Below the cut-off: the offer is more likely to be wasted than to win a buyer.",
             title="Don't send an offer",
             icon=":material/do_not_disturb_on:",
         )
 
-    st.markdown("**What would raise the chance most**")
-    steps = top_steps(session)
-    if steps.empty:
-        st.markdown(":material/info: None of the actions raises the chance for this visitor.")
+    if is_svm:
+        st.markdown("**Additional what-if analysis**")
+        all_steps = top_steps(session, include_all=True)
+        steps = all_steps[all_steps.gain >= 0.005].nlargest(3, "gain")
+        if steps.empty:
+            minimum = "0.5 percentage points" if has_probability else "0.005 score units"
+            st.info(f"No tested change increases the predicted score by at least {minimum}. "
+                    "The offer recommendation above is unchanged.")
+        else:
+            unit = 100 if has_probability else 1
+            gain_label = "percentage points" if has_probability else "score units"
+            for i, s in enumerate(steps.itertuples(), 1):
+                text, button = st.columns([5, 1], vertical_alignment="center")
+                text.markdown(f"{i}. **{s.Step}**: +{s.gain * unit:.2f} {gain_label}")
+                text.caption(f"{s.how} ({s.Change})")
+                button.button(
+                    "Apply", key=f"apply_{s.Step}", on_click=apply_step,
+                    args=(s.new_values,), help="Apply the simulated input change",
+                )
+        st.caption("What-if results describe model responses to hypothetical input changes, "
+                   "not proven effects of promotions on real purchases.")
+        with st.expander("See all tested changes"):
+            d = all_steps[["Step", "Change", "new", "gain"]].copy()
+            if has_probability:
+                d["gain"] *= 100
+            st.dataframe(
+                d, hide_index=True,
+                column_config={
+                    "Step": "Action",
+                    "Change": "Simulated input change",
+                    "new": st.column_config.NumberColumn(
+                        "Estimated probability" if has_probability else "New score",
+                        format="percent" if has_probability else "%.4f",
+                    ),
+                    "gain": st.column_config.NumberColumn(
+                        "Change (percentage points)" if has_probability else "Score change",
+                        format="%+.3f",
+                    ),
+                },
+            )
     else:
-        # probability changes in % points; SVM score changes are small, so two decimals
-        unit, gain_unit, gain_fmt = (100, "pts", "+.1f") if has_probability else (1, "score", "+.2f")
-        for i, s in enumerate(steps.itertuples(), 1):
-            flips = " · **flips to send**" if p < cutoff <= s.new else ""
-            text, button = st.columns([5, 1], vertical_alignment="center")
-            text.markdown(
-                f"{i}. **{s.Step}** :green[{s.gain * unit:{gain_fmt}} {gain_unit}]{flips}  \n   {s.how} ({s.Change})"
-            )
-            button.button(
-                "Apply",
-                key=f"apply_{s.Step}",
-                on_click=apply_step,
-                args=(s.new_values,),
-                help="Change the inputs exactly as described",
-            )
-        st.caption("Ranked by how the model responds to each change.")
+        st.markdown("**What would raise the chance most**")
+        steps = top_steps(session)
+        if steps.empty:
+            st.markdown(":material/info: None of the actions raises the chance for this visitor.")
+        else:
+            # probability changes in % points; SVM score changes are small, so two decimals
+            unit, gain_unit, gain_fmt = (100, "pts", "+.1f") if has_probability else (1, "score", "+.2f")
+            for i, s in enumerate(steps.itertuples(), 1):
+                flips = " · **flips to send**" if p < cutoff <= s.new else ""
+                text, button = st.columns([5, 1], vertical_alignment="center")
+                text.markdown(
+                    f"{i}. **{s.Step}** :green[{s.gain * unit:{gain_fmt}} {gain_unit}]{flips}  \n   {s.how} ({s.Change})"
+                )
+                button.button(
+                    "Apply",
+                    key=f"apply_{s.Step}",
+                    on_click=apply_step,
+                    args=(s.new_values,),
+                    help="Change the inputs exactly as described",
+                )
+            st.caption("Ranked by how the model responds to each change.")
+
 
 # Under the inputs, so the right column keeps the decision and the other models' views together
 with form, st.container(border=True):
     st.subheader(":material/query_stats: What drives this prediction", anchor=False)
     unit = 100 if has_probability else 1  # probability changes in percentage points
     effects = drivers(session).assign(shown=lambda d: d.effect * unit)
-    effects = effects[effects.shown.abs() >= 0.5 * unit / 100].sort_values("shown", key=abs, ascending=False).head(8)
+    effects = effects[effects.shown.abs() >= 0.5 * unit / 100].sort_values("shown", key=abs, ascending=False).head(5 if is_svm else 8)
     if effects.empty:
         st.info(
             "No single input moves this prediction by more than half a point compared with a typical visitor.",
