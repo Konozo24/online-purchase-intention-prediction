@@ -45,8 +45,8 @@ streamlit run app.py              # 5. prototype: score a session and get an off
 Running `python -m src.train` with no arguments retrains **all four** workstreams (over an hour) and overwrites
 every results file. Members should normally pass their own workstream.
 
-Trained models are saved to `models/saved/`, which is git-ignored because the files are too large for GitHub.
-Train locally before running `evaluate` or the app.
+Trained models are saved (compressed) to `models/saved/` and committed, so a fresh clone can run `evaluate` and the app
+without retraining. After retraining, commit the changed `.joblib` files too.
 
 ## Shared settings (`src/config.py`)
 
@@ -72,7 +72,7 @@ data/
 models/
   m1_knn.py ... m4_trees.py   each member's model definitions: build() -> {"base", "tuned", "ensemble"}
   optuna_all.py         fixed Optuna baseline for all four families
-  saved/                trained models (.joblib, git-ignored)
+  saved/                trained models (.joblib, compressed, committed)
 notebooks/
   eda.ipynb             exploratory data analysis
 reports/evaluation/     metrics, bootstrap intervals, PR curves, confusion matrices, subgroups, errors, importance
