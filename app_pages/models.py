@@ -48,32 +48,47 @@ DESCRIPTIONS = {
     },
 }
 
-
 # SVM training description
 DESCRIPTIONS["m2"] = {
-    "model": "SVM (RBF kernel)",
+    "model": "SVM (Nyström RBF approximation + LinearSVC)",
     "scaler": "StandardScaler",
-    # Own models trained with `python -m src.train m2 --objective accuracy`; the Optuna baseline uses PR-AUC and cost
-    "cutoff": "Pick the cut-off with the highest accuracy<br/>(Optuna models: lowest cost)",
+
+    "cutoff": "Pick the cut-off with the lowest business cost",
+
     "caption": (
-        "SVM training time grows quickly with the number of rows, so every SVM model trains on a stratified "
-        f"{m2_svm.MAX_ROWS:,}-session sample of the training sessions. The SVM's own searches score settings by "
-        "accuracy and pick the cut-off with the highest accuracy; the Optuna models score by PR-AUC and pick the "
-        "lowest-cost cut-off, like the other families. All searches use 3-fold cross-validation."
+        "Nyström kernel approximation with 300 components is used "
+        "to approximate the RBF kernel, allowing LinearSVC to train "
+        "efficiently on the full shared fitting split. "
+        "Probability estimates are obtained using sigmoid calibration. "
+        "The SVM's own searches score settings by average precision "
+        "(PR-AUC) and select the lowest-cost decision threshold "
+        "using validation data. "
+        "All hyperparameter searches use 3-fold cross-validation."
     ),
+
     "tiers": pd.DataFrame(
         [
-            ["base", "single RBF SVM (C = 1, gamma = 'scale')", "none (scikit-learn defaults)", "1"],
+            [
+                "base",
+                "Nyström RBF approximation + calibrated LinearSVC",
+                "No hyperparameter search (C = 1, "
+                "300 Nyström components)",
+                "1",
+            ],
             [
                 "tuned",
-                "single RBF SVM",
-                "Random search, scored by accuracy: C 0.01 to 100, gamma 0.0001 to 1 (log scale), shrinking",
+                "Nyström RBF approximation + calibrated LinearSVC",
+                "Random search, scored by average precision: "
+                "C 0.01 to 100, gamma 0.0001 to 1 (log scale)",
                 str(config.TUNE_TRIALS),
             ],
             [
                 "ensemble",
-                "3 or 5 calibrated RBF SVMs, each on a random share of the rows (bagging), probabilities averaged",
-                "Random search, scored by accuracy: C, gamma, number of SVMs, share of rows (50% or 70%), "
+                "3 or 5 calibrated LinearSVC members using "
+                "Nyström RBF features, probabilities averaged",
+                "Random search, scored by average precision: "
+                "C, gamma, number of SVMs, "
+                "share of rows (50%, 70% or 90%), "
                 "with or without replacement",
                 str(config.TUNE_TRIALS_ENSEMBLE),
             ],
@@ -85,7 +100,8 @@ DESCRIPTIONS["m2"] = {
             ],
             [
                 "ensemble_optuna",
-                "5 calibrated RBF SVMs, each on a random half of the rows, probabilities averaged",
+                "5 calibrated RBF SVMs, each on a random "
+                "half of the rows, probabilities averaged",
                 "Optuna, scored by PR-AUC: C, gamma",
                 str(config.TUNE_TRIALS_ENSEMBLE),
             ],
@@ -93,6 +109,7 @@ DESCRIPTIONS["m2"] = {
         columns=["Tier", "Model", "Tuning", "Settings tried"],
     ),
 }
+
 
 DESCRIPTIONS["m3"] = {
     "model": "MLP (multi-layer perceptron)",
