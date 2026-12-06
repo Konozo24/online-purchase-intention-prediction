@@ -20,12 +20,12 @@ import pandas as pd
 import shap
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import average_precision_score, confusion_matrix, precision_recall_curve
-from sklearn.model_selection import StratifiedShuffleSplit, train_test_split
+from sklearn.model_selection import StratifiedShuffleSplit
 
 from src import config
-from src.data import split
+from src.data import split, stratified_sample
 from src.features import FEATURES, build_features
-from src.train import WORKSTREAMS, score
+from src.train import model_scores, score
 
 OUT_DIR = Path("reports/evaluation")
 NAMES = {"m1": "kNN", "m2": "SVM", "m3": "MLP", "m4": "Trees"}
@@ -50,11 +50,6 @@ plt.rcParams.update(
         "font.size": 9,
     }
 )
-
-
-def model_scores(model, X):
-    """Probability of buying, or the SVM's decision score for models without probabilities."""
-    return model.predict_proba(X)[:, 1] if hasattr(model, "predict_proba") else model.decision_function(X)
 
 
 def load_models(save_dir):
@@ -97,33 +92,50 @@ def bootstrap(y, s, pred, n_boot, seed=config.SEED):
     return {f"{m}_{q}": stats[m].quantile(p) for m in stats for q, p in [("lo", 0.025), ("hi", 0.975)]}
 
 
-def fit_rows(ws, X_tr, y_tr):
-    """The rows a workstream's models were actually fit on (same row cap and validation split as src/train.py)."""
-    cap = getattr(WORKSTREAMS[ws], "MAX_ROWS", None)
-    if cap and len(X_tr) > cap:
-        X_tr, _, y_tr, _ = train_test_split(X_tr, y_tr, train_size=cap, stratify=y_tr, random_state=config.SEED)
+def fit_rows(X_tr, y_tr):
+    """The rows the models were actually fit on: training rows minus the validation split (as in src/train.py)."""
     fit_idx, _ = next(StratifiedShuffleSplit(1, test_size=config.VAL_SIZE, random_state=config.SEED).split(X_tr, y_tr))
     return X_tr.iloc[fit_idx], y_tr.iloc[fit_idx]
 
 
-def segments(X):
-    """Session groups used for the subgroup and error analyses."""
-    return {
+def session_groups(X):
+    """(segment, group, row mask) for every session group used in the subgroup analysis."""
+    segments = {
         "Visitor type": X.VisitorType.str.replace("_", " "),
         "Page value": np.where(X.PageValues > 0, "PageValues > 0", "PageValues = 0"),
         "Weekend": np.where(X.Weekend == 1, "Weekend", "Weekday"),
         "Month": X.Month,
     }
+    for segment, groups in segments.items():
+        groups = np.asarray(groups)
+        for group in pd.unique(groups):
+            yield segment, group, groups == group
+
+
+def group_metrics(y, pred, s):
+    """Scores within one session group; NaN where the group has no buyers or no offers to measure them on."""
+    buyers, offers = np.asarray(y) == 1, np.asarray(pred) == 1
+    has_buyers, has_others = buyers.any(), (~buyers).any()
+    return {
+        "sessions": len(buyers),
+        "buyer_rate": buyers.mean(),
+        "pr_auc": average_precision_score(buyers, s) if has_buyers and has_others else np.nan,
+        "recall": offers[buyers].mean() if has_buyers else np.nan,
+        "precision": buyers[offers].mean() if offers.any() else np.nan,
+        "missed_buyer_rate": (~offers[buyers]).mean() if has_buyers else np.nan,
+        "wasted_offer_rate": offers[~buyers].mean() if has_others else np.nan,
+    }
 
 
 def metrics_table(models, X_tr, y_tr, X_te, y_te, n_boot):
+    """Test metrics with bootstrap intervals and the train-test PR-AUC gap per model, plus each model's test scores."""
+    Xf, yf = fit_rows(X_tr, y_tr)
+    Xf, yf = Xf.iloc[:20_000], yf.iloc[:20_000]  # the fit rows are already shuffled; 20k is plenty for a gap
     rows, curves = [], {}
     for name, model in models.items():
         ws = name.split("_")[0]
         s_te = model_scores(model, X_te)
         pred = model.predict(X_te).astype(bool)
-        Xf, yf = fit_rows(ws, X_tr, y_tr)
-        Xf, yf = Xf.iloc[:20_000], yf.iloc[:20_000]  # the fit rows are already shuffled; 20k is plenty for a gap
         train_pr = average_precision_score(yf, model_scores(model, Xf))
         rows.append(
             {
@@ -141,27 +153,16 @@ def metrics_table(models, X_tr, y_tr, X_te, y_te, n_boot):
 
 
 def subgroup_table(final, curves, X_te, y_te):
+    """group_metrics of every final model in every session group."""
+    y = y_te.to_numpy()
+    groups = list(session_groups(X_te))
     rows = []
     for name, model in final.items():
         pred = model.predict(X_te)
-        for seg, groups in segments(X_te).items():
-            for value in pd.unique(groups):
-                m = np.asarray(groups == value)
-                y, p = y_te[m], pred[m]
-                rows.append(
-                    {
-                        "model": name,
-                        "segment": seg,
-                        "group": value,
-                        "sessions": int(m.sum()),
-                        "buyer_rate": y.mean(),
-                        "pr_auc": average_precision_score(y, curves[name][m]) if y.nunique() > 1 else np.nan,
-                        "recall": (p[y == 1] == 1).mean() if (y == 1).any() else np.nan,
-                        "precision": (y[p == 1] == 1).mean() if (p == 1).any() else np.nan,
-                        "missed_buyer_rate": (p[y == 1] == 0).mean() if (y == 1).any() else np.nan,
-                        "wasted_offer_rate": (p[y == 0] == 1).mean() if (y == 0).any() else np.nan,
-                    }
-                )
+        rows += [
+            {"model": name, "segment": seg, "group": group, **group_metrics(y[m], pred[m], curves[name][m])}
+            for seg, group, m in groups
+        ]
     return pd.DataFrame(rows).round(4)
 
 
@@ -184,7 +185,7 @@ def error_profiles(final, X_te, y_te):
 
 def importance_table(final, X_te, y_te, rows=5_000, repeats=3):
     """Permutation importance: drop in test PR-AUC when one feature's values are shuffled."""
-    Xs, _, ys, _ = train_test_split(X_te, y_te, train_size=rows, stratify=y_te, random_state=config.SEED)
+    Xs, ys = stratified_sample(X_te, y_te, rows)
     out = []
     for name, model in final.items():
         r = permutation_importance(
@@ -349,6 +350,23 @@ def chart_subgroups(sub, metric, title, filename, out):
     plt.close(fig)
 
 
+def analyse_final_models(final, curves, X_tr, X_te, y_te, out):
+    """Charts and tables for the final (ensemble) models: curves, confusion, subgroups, errors, importance, SHAP."""
+    chart_pr_curves(curves, final, y_te, out)
+    chart_confusion(final, X_te, y_te, out)
+
+    sub = subgroup_table(final, curves, X_te, y_te)
+    sub.to_csv(out / "subgroups.csv", index=False)
+    chart_subgroups(sub, "pr_auc", "PR-AUC by session group", "subgroups.png", out)
+    chart_subgroups(sub, "missed_buyer_rate", "Share of buyers missed, by session group", "errors.png", out)
+    error_profiles(final, X_te, y_te).to_csv(out / "error_profiles.csv", index=False)
+
+    imp = importance_table(final, X_te, y_te)
+    imp.to_csv(out / "importance.csv", index=False)
+    chart_importance(imp, out)
+    shap_table(final, X_tr, X_te).round(5).to_csv(out / "shap.csv", index=False)
+
+
 def evaluate(save_dir=config.SAVED_DIR, out=OUT_DIR, n_boot=1000):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -369,17 +387,7 @@ def evaluate(save_dir=config.SAVED_DIR, out=OUT_DIR, n_boot=1000):
     )
     chart_comparison(table, out)
     if final:
-        chart_pr_curves(curves, final, y_te, out)
-        chart_confusion(final, X_te, y_te, out)
-        sub = subgroup_table(final, curves, X_te, y_te)
-        sub.to_csv(out / "subgroups.csv", index=False)
-        chart_subgroups(sub, "pr_auc", "PR-AUC by session group", "subgroups.png", out)
-        chart_subgroups(sub, "missed_buyer_rate", "Share of buyers missed, by session group", "errors.png", out)
-        error_profiles(final, X_te, y_te).to_csv(out / "error_profiles.csv", index=False)
-        imp = importance_table(final, X_te, y_te)
-        imp.to_csv(out / "importance.csv", index=False)
-        chart_importance(imp, out)
-        shap_table(final, X_tr, X_te).round(5).to_csv(out / "shap.csv", index=False)
+        analyse_final_models(final, curves, X_tr, X_te, y_te, out)
     cols = ["pr_auc", "pr_auc_lo", "pr_auc_hi", "cost", "cost_lo", "cost_hi", "train_pr_auc", "overfit_gap"]
     print(table[cols].sort_values("pr_auc", ascending=False).to_string())
     print(f"Wrote tables and charts to {out}")

@@ -18,12 +18,6 @@ from src.tuning import SampledCV
 # CONFIGURATION
 # ==========================================
 
-# Use the full shared fitting split for the final refit.
-# SampledCV still limits the rows used during
-# hyperparameter search.
-
-MAX_ROWS = None
-
 NYSTROEM_COMPONENTS = 300
 
 TUNED_ITERATIONS = config.TUNE_TRIALS
@@ -73,7 +67,8 @@ def make_svm_pipeline(classifier):
     )
 
 
-def build(scoring="average_precision"):
+def build():
+    scoring = "average_precision"
 
     # ==========================================
     # 1. BASE SVM

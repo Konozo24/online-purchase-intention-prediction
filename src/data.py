@@ -1,4 +1,4 @@
-"""Read the simulated Online Shoppers Purchasing Intention sessions from data/raw and split them.
+"""Read the Online Shoppers Purchasing Intention sessions from data/raw and split them.
 
 No model features live here (see features.py).
 """
@@ -24,3 +24,11 @@ def load_sessions():
 def split(X, y):
     """Random split stratified on the target, so train and test keep the same ~15% buyer rate."""
     return train_test_split(X, y, test_size=config.TEST_SIZE, stratify=y, random_state=config.SEED)
+
+
+def stratified_sample(X, y, n):
+    """At most n rows with the same buyer rate as (X, y); all rows if there are fewer. Same seed every call."""
+    if len(X) <= n:
+        return X, y
+    X, _, y, _ = train_test_split(X, y, train_size=n, stratify=y, random_state=config.SEED)
+    return X, y

@@ -1,25 +1,25 @@
 from pathlib import Path
 
-RAW_CSV = Path("data/raw/online_shoppers.csv.gz")  # 1M simulated sessions, gzipped to fit under GitHub's 100 MB limit
-FEATURES_CSV = Path("data/processed/features.csv")  # final feature set written by `python -m src.features`
-SAVED_DIR = Path("models/saved")  # fitted pipelines written by src/train.py, read by app.py
-RESULTS_DIR = Path("results")  # test scores, one CSV per workstream (e.g. m1_knn.csv), written by src/train.py
-OPTUNA_RESULTS_CSV = RESULTS_DIR / "optuna_baseline.csv"  # the shared Optuna baseline, from src/train_optuna.py
-TARGET = "Revenue"  # 1 = the session ended in a purchase
+RAW_CSV = Path("data/raw/online_shoppers.csv.gz")  # 1M sessions, gzipped to stay under GitHub's 100 MB limit
+FEATURES_CSV = Path("data/processed/features.csv")  # written by `python -m src.features`
+SAVED_DIR = Path("models/saved")  # fitted models from src/train.py, loaded by the app
+RESULTS_DIR = Path("results")  # test scores, one CSV per workstream
+OPTUNA_RESULTS_CSV = RESULTS_DIR / "optuna_baseline.csv"  # from src/train_optuna.py
+TARGET = "Revenue"  # 1 = the session bought
 SEED = 42
-# The 1M simulated sessions are far more than the models need (AUC is ~0.97 on a 300k sample) and RBF SVM / kNN
-# would take hours on all of them.
+
 SAMPLE_ROWS = 200_000
-# Random stratified 70 / 15 / 15: there is no date (only Month, no year), so a time split is impossible.
-TEST_SIZE = 0.15  # share of all sessions
-VAL_SIZE = 0.15 / (1 - TEST_SIZE)  # 15% of all sessions, expressed as a share of the 85% that is not test
-# Equal Optuna tuning budget for every workstream (src/tuning.py): trials scored by 3-fold CV on a 30k sample.
-# Ensembles get fewer trials because each trial trains 5-10 models.
+
+# Stratified 70 / 15 / 15 train / validation / test. Random, not by time: the data has a month but no year.
+TEST_SIZE = 0.15
+VAL_SIZE = 0.15 / (1 - TEST_SIZE)  # 15% of all rows, as a share of the 85% left after test
+
+# Same tuning budget for every workstream: trials scored by 3-fold CV on a TUNE_ROWS sample.
+# Ensembles get fewer trials because each trial fits several models.
 TUNE_ROWS = 30_000
 TUNE_TRIALS = 25
 TUNE_TRIALS_ENSEMBLE = 12
-# Each model's decision threshold is tuned to minimise C_FN * missed_buyers + C_FP * false_alarms on the validation
-# set. Use case: sessions flagged as buyers get a retargeting ad / offer. Missing a real buyer loses a sale, a
-# wasted ad costs little, so 5:1 is a stated assumption, not a fact.
-C_FN = 5  # cost of a buyer we failed to flag
-C_FP = 1  # cost of flagging a session that does not buy
+
+# Business cost = C_FN * missed buyers + C_FP * wasted offers; each model's cut-off minimises it on validation.
+C_FN = 5  # buyer who got no offer
+C_FP = 1  # offer sent to a non-buyer

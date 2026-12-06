@@ -23,7 +23,7 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
-from sklearn.model_selection import StratifiedShuffleSplit, TunedThresholdClassifierCV, train_test_split
+from sklearn.model_selection import StratifiedShuffleSplit, TunedThresholdClassifierCV
 
 from src import config
 from src.data import split
@@ -39,29 +39,33 @@ def business_cost(y_true, y_pred):
     return config.C_FN * fn + config.C_FP * fp
 
 
-def with_tuned_threshold(model, objective="cost"):
-    """Wrap a model so it flags 'buyer' at the selected threshold objective instead of the default 0.5.
+def with_tuned_threshold(model):
+    """Wrap a model so it flags 'buyer' at the cut-off with the lowest business cost instead of the default 0.5.
 
     The best cut-off depends on the buyer rate and on C_FN:C_FP, so it is rarely 0.5. This is also how the ~15%
-    buyer rate is handled: no resampling or class weights, which would distort the predicted probabilities.
+    buyer rate is handled: no resampling, which would distort the predicted probabilities.
     The model is fit on 70% of all sessions and the threshold chosen on a stratified VAL_SIZE of the training rows
     (15% of all sessions). No refit, so the threshold is applied to exactly the model it was tuned for.
     """
     val_split = StratifiedShuffleSplit(n_splits=1, test_size=config.VAL_SIZE, random_state=config.SEED)
-    if objective == "accuracy":
-        threshold_scoring = "accuracy"
-        thresholds = 200
-    else:
-        threshold_scoring = make_scorer(business_cost, greater_is_better=False)
-        thresholds = 100
     return TunedThresholdClassifierCV(
-        estimator=model, scoring=threshold_scoring, cv=val_split, refit=False, thresholds=thresholds
+        estimator=model,
+        scoring=make_scorer(business_cost, greater_is_better=False),
+        cv=val_split,
+        refit=False,
+        thresholds=100,
     )
 
 
+def model_scores(model, X):
+    """Probability of buying, or the decision score for models without probabilities."""
+    return model.predict_proba(X)[:, 1] if hasattr(model, "predict_proba") else model.decision_function(X)
+
+
 def score(model, X, y):
+    """Test metrics of a fitted threshold-wrapped model."""
     pred = model.predict(X)
-    s = model.predict_proba(X)[:, 1] if hasattr(model, "predict_proba") else model.decision_function(X)
+    s = model_scores(model, X)
     return {
         "acc": accuracy_score(y, pred),
         "precision": precision_score(y, pred, zero_division=0),
@@ -74,47 +78,36 @@ def score(model, X, y):
     }
 
 
-def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None, tier=None, builds=None, suffix="", objective="cost"):
-    """Fit and score the models of workstream `only` (all if None), optionally just one `tier`.
-
-    `builds` swaps in other model definitions per workstream (e.g. the shared Optuna baseline) and `suffix` is
-    appended to their names; the row cap still comes from the workstream's own module.
-    """
-    custom_builds = builds is not None
-    builds = builds or {ws: mod.build for ws, mod in WORKSTREAMS.items()}
-    rows = []
-
+def selected_models(builds, only=None, tier=None):
+    """(workstream, tier, unfitted model) for every model to train, optionally one workstream and / or tier."""
     for ws, build in builds.items():
         if only and ws != only:
             continue
-
-        mod = WORKSTREAMS[ws] 
-
-        if ( ws == "m2" and objective == "accuracy" and not custom_builds ):
-            models = build(scoring="accuracy")
-        else:
-            models = build()
-
+        models = build()
         if tier and tier not in models:
-            raise SystemExit(
-                f"{ws} has no '{tier}' tier. "
-                f"Choose from: {', '.join(models)}"
-            )
-
-        Xw, yw = X_tr, y_tr
-        cap = getattr(mod, "MAX_ROWS", None)
-        if cap and len(X_tr) > cap:
-            Xw, _, yw, _ = train_test_split(X_tr, y_tr, train_size=cap, stratify=y_tr, random_state=config.SEED)
+            raise SystemExit(f"{ws} has no '{tier}' tier. Choose from: {', '.join(models)}")
         for name, model in models.items():
-            if tier and name != tier:
-                continue
-            t = time.time()
-            model = with_tuned_threshold(model, objective=objective).fit(Xw, yw)
-            label = f"{ws}_{name}{suffix}"
-            if save_dir:
-                joblib.dump(model, Path(save_dir) / f"{label}.joblib", compress=3)  # compressed: GitHub rejects files over 100 MB
-            rows.append({"model": label, **score(model, X_te, y_te), "fit_s": time.time() - t})
-            print(rows[-1], flush=True)
+            if not tier or name == tier:
+                yield ws, name, model
+
+
+def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None, tier=None, builds=None, suffix=""):
+    """Fit, save and score the selected models; one row of test metrics per model.
+
+    `builds` swaps in other model definitions per workstream (e.g. the shared Optuna baseline) and `suffix` is
+    appended to their names.
+    """
+    builds = builds or {ws: mod.build for ws, mod in WORKSTREAMS.items()}
+    rows = []
+    for ws, name, model in selected_models(builds, only, tier):
+        label = f"{ws}_{name}{suffix}"
+        start = time.time()
+        model = with_tuned_threshold(model).fit(X_tr, y_tr)
+        if save_dir:
+            joblib.dump(model, Path(save_dir) / f"{label}.joblib", compress=3)  # GitHub rejects files over 100 MB
+        # fit_s includes saving and scoring, as in every results CSV so far, so old and new rows stay comparable
+        rows.append({"model": label, **score(model, X_te, y_te), "fit_s": time.time() - start})
+        print(rows[-1], flush=True)
     return pd.DataFrame(rows).set_index("model").round(4)
 
 
@@ -126,38 +119,25 @@ def save_results(res, path):
     res.sort_index().to_csv(path)
 
 
-if __name__ == "__main__":
-    # Use the importable module's run(), so saved models reference src.train.business_cost and app.py can load them
-    from src.train import run, save_results
-
+def main():
     parser = argparse.ArgumentParser(description="Train models and record their test scores in results/.")
     parser.add_argument("workstream", nargs="?", choices=WORKSTREAMS, help="train one workstream only")
     parser.add_argument("tier", nargs="?", help="train one tier only, e.g. base, tuned, ensemble")
-    parser.add_argument("--objective",choices=["cost", "accuracy"],default="cost",help="Select threshold optimization objective")
     args = parser.parse_args()
-    if args.objective == "accuracy" and args.workstream != "m2":
-        parser.error("Accuracy mode is only available for m2.")
 
-    # Separate accuracy models from shared models
-    if args.objective == "accuracy":
-        save_dir = config.SAVED_DIR.parent / "saved_accuracy"
-    else:
-        save_dir = config.SAVED_DIR
-
-    save_dir.mkdir(parents=True, exist_ok=True)
-
-    res = run(
-        *split(*build_features()),
-        only=args.workstream,
-        tier=args.tier,
-        save_dir=save_dir,
-        objective=args.objective
-    )
-
+    config.SAVED_DIR.mkdir(parents=True, exist_ok=True)
+    res = run(*split(*build_features()), only=args.workstream, tier=args.tier, save_dir=config.SAVED_DIR)
     print(res.to_string())
 
     for ws, rows in res.groupby(res.index.str.split("_").str[0]):
-        filename = WORKSTREAMS[ws].__name__.split(".")[-1]
-        path = config.RESULTS_DIR / f"{filename}.csv"
+        path = config.RESULTS_DIR / f"{WORKSTREAMS[ws].__name__.split('.')[-1]}.csv"  # e.g. results/m1_knn.csv
         save_results(rows, path)
         print(f"Updated {path}")
+
+
+if __name__ == "__main__":
+    # Run the importable module's code, so saved models reference src.train.business_cost (not __main__) and the
+    # app can load them
+    from src.train import main
+
+    main()

@@ -11,26 +11,22 @@ Scores go to results/optuna_baseline.csv, next to each member's own results/mX_*
 
 import argparse
 
+from models.optuna_all import BUILDS
 from src import config
 from src.data import split
 from src.features import build_features
+from src.train import run, save_results
 
-if __name__ == "__main__":
-    # Import via the package, so saved models reference src.train.business_cost and app.py can load them
-    from models.optuna_all import BUILDS
-    from src.train import run, save_results
 
+def main():
     parser = argparse.ArgumentParser(description="Train the shared Optuna baseline and record its test scores.")
     parser.add_argument("workstream", nargs="?", choices=BUILDS, help="train one workstream only")
     parser.add_argument("tier", nargs="?", choices=["tuned", "ensemble"], help="train one tier only")
     args = parser.parse_args()
+
     config.SAVED_DIR.mkdir(parents=True, exist_ok=True)
-    X_tr, X_te, y_tr, y_te = split(*build_features())
     res = run(
-        X_tr,
-        X_te,
-        y_tr,
-        y_te,
+        *split(*build_features()),
         only=args.workstream,
         tier=args.tier,
         save_dir=config.SAVED_DIR,
@@ -40,3 +36,7 @@ if __name__ == "__main__":
     print(res)
     save_results(res, config.OPTUNA_RESULTS_CSV)
     print(f"Updated {config.OPTUNA_RESULTS_CSV}")
+
+
+if __name__ == "__main__":
+    main()

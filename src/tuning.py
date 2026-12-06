@@ -9,10 +9,11 @@ import optuna
 import pandas as pd
 from optuna.distributions import FloatDistribution, IntDistribution
 from sklearn.base import BaseEstimator, ClassifierMixin, clone
-from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
+from sklearn.model_selection import StratifiedKFold, cross_val_score
 from sklearn.utils.metaestimators import available_if
 
 from src import config
+from src.data import stratified_sample
 
 optuna.logging.set_verbosity(optuna.logging.WARNING)
 
@@ -39,9 +40,8 @@ class SampledCV:
         self.n_splits = n_splits
 
     def split(self, X, y, groups=None):
-        idx, y = np.arange(len(X)), np.asarray(y)
-        if len(X) > config.TUNE_ROWS:
-            idx, _ = train_test_split(idx, train_size=config.TUNE_ROWS, stratify=y, random_state=config.SEED)
+        y = np.asarray(y)
+        idx, _ = stratified_sample(np.arange(len(y)), y, config.TUNE_ROWS)
         folds = StratifiedKFold(self.n_splits, shuffle=True, random_state=config.SEED)
         for tr, te in folds.split(idx, y[idx]):
             yield idx[tr], idx[te]
@@ -63,26 +63,24 @@ class OptunaSearch(ClassifierMixin, BaseEstimator):  # mixin first, so scikit-le
         self.n_trials = n_trials
         self.scoring = scoring
 
+    def _params(self, trial):
+        """The trial's settings as real values (for a finished trial, the stored indices are translated back)."""
+        return {name: _suggest(trial, name, space) for name, space in self.space.items()}
+
     def fit(self, X, y):
-        Xs, ys = X, y
-        if len(X) > config.TUNE_ROWS:
-            Xs, _, ys, _ = train_test_split(X, y, train_size=config.TUNE_ROWS, stratify=y, random_state=config.SEED)
+        Xs, ys = stratified_sample(X, y, config.TUNE_ROWS)
         folds = StratifiedKFold(3, shuffle=True, random_state=config.SEED)
 
         def objective(trial):
-            params = {name: _suggest(trial, name, space) for name, space in self.space.items()}
-            model = clone(self.estimator).set_params(**params)
+            model = clone(self.estimator).set_params(**self._params(trial))
             return cross_val_score(model, Xs, ys, cv=folds, scoring=self.scoring).mean()
 
         study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=config.SEED))
         study.optimize(objective, n_trials=self.n_trials or config.TUNE_TRIALS)
-        # Translate the stored indices back into the real values
-        trial = study.best_trial
-        self.best_params_ = {name: _suggest(trial, name, space) for name, space in self.space.items()}
+        self.best_params_ = self._params(study.best_trial)
         self.best_score_ = study.best_value
-        self.trials_ = pd.DataFrame(  # one row per trial, for tuning charts in the report
-            [{"score": t.value, **{n: _suggest(t, n, s) for n, s in self.space.items()}} for t in study.trials]
-        )
+        # one row per trial, for the tuning charts in the app
+        self.trials_ = pd.DataFrame([{"score": t.value, **self._params(t)} for t in study.trials])
         self.best_estimator_ = clone(self.estimator).set_params(**self.best_params_).fit(X, y)
         self.classes_ = self.best_estimator_.classes_
         return self
