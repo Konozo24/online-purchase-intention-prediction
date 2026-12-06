@@ -9,6 +9,7 @@ Each workstream's final model is its tuned ensemble; subgroup, error and importa
 """
 
 import argparse
+import hashlib
 from pathlib import Path
 
 import joblib
@@ -356,6 +357,8 @@ def evaluate(save_dir=config.SAVED_DIR, out=OUT_DIR, n_boot=1000):
     final = {n: m for n, m in models.items() if n.endswith("_ensemble")}
 
     table, curves = metrics_table(models, X_tr, y_tr, X_te, y_te, n_boot)
+    # Which file each row scored: the app compares contents, since file dates are reset by git clone and re-saves
+    table["file_md5"] = [hashlib.md5((Path(save_dir) / f"{n}.joblib").read_bytes()).hexdigest() for n in table.index]
     table.to_csv(out / "metrics.csv")
     # Test scores and exact cut-offs, so the app draws cost and PR curves without predicting 30k sessions again
     np.savez_compressed(

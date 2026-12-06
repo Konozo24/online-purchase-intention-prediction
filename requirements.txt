@@ -1,9 +1,11 @@
-pandas
-scikit-learn
-optuna
-joblib
-matplotlib
-shap
-streamlit
+pandas>=3.1.0
+# exact: the committed models in models/saved/ were saved with this version and may not load in another
+scikit-learn==1.9.1
+optuna>=5.0.0
+joblib>=1.5.3
+matplotlib>=3.11.1
+shap>=0.54.1
+# st.Page(help=...) in app.py needs a recent Streamlit
+streamlit>=1.68.0
 pytest
 ruff

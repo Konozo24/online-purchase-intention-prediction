@@ -1,12 +1,14 @@
 """Page 4: the four model families side by side on the test set, to shortlist the model the project recommends."""
 
+import hashlib
+
 import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
 from sklearn.metrics import precision_recall_curve
 
-from app_pages.common import EVAL_DIR, FAMILIES, load_results, model_label, report, saved_scores
+from app_pages.common import FAMILIES, load_results, model_label, report, saved_scores
 from src import config
 
 st.title("Compare families", anchor=False)
@@ -18,13 +20,19 @@ if ev is None or not scores:
     st.warning("No evaluation yet. Run `python -m src.evaluate`.", icon=":material/warning:")
     st.stop()
 ev = ev.set_index("model")
-evaluated_at = (EVAL_DIR / "metrics.csv").stat().st_mtime
+
+
+@st.cache_data(max_entries=40)
+def _md5(path, modified_time):
+    return hashlib.md5(open(path, "rb").read()).hexdigest()
 
 
 def fresh(name):
-    """Evaluate scored the model file as it is now: the file has not been retrained since that run."""
+    """Evaluate scored the model file as it is now: same contents as in that run (file dates are unreliable)."""
     path = config.SAVED_DIR / f"{name}.joblib"
-    return name in ev.index and name in scores and path.exists() and path.stat().st_mtime < evaluated_at
+    if name not in ev.index or name not in scores or not path.exists() or "file_md5" not in ev:
+        return False
+    return _md5(str(path), path.stat().st_mtime_ns) == ev.at[name, "file_md5"]
 
 
 stale = [model_label(n) for n in ev.index if not n.endswith("_optuna") and not fresh(n)]
