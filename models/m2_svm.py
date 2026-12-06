@@ -7,7 +7,7 @@ from sklearn.kernel_approximation import Nystroem
 from sklearn.model_selection import RandomizedSearchCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
-from sklearn.svm import SVC
+from sklearn.svm import LinearSVC
 
 from src import config
 from src.features import make_preprocessor
@@ -18,9 +18,10 @@ from src.tuning import SampledCV
 # CONFIGURATION
 # ==========================================
 
-# Nyström approximates the RBF feature map, so m2 can use the same complete
-# training split as the other workstreams.  `src.train` only subsamples a
-# workstream when its module exposes a finite MAX_ROWS value.
+# Use the full shared fitting split for the final refit.
+# SampledCV still limits the rows used during
+# hyperparameter search.
+
 MAX_ROWS = None
 
 NYSTROEM_COMPONENTS = 300
@@ -31,50 +32,72 @@ ENSEMBLE_ITERATIONS = config.TUNE_TRIALS_ENSEMBLE
 N_JOBS = 2
 
 
+# ==========================================
+# CALIBRATED LINEAR SVM
+# ==========================================
+
+def make_calibrated_svm():
+    """Linear SVM with calibrated purchase probabilities."""
+
+    return CalibratedClassifierCV(
+        estimator=LinearSVC(
+            C=1.0,
+            dual=False,
+            max_iter=5000,
+            random_state=config.SEED,
+        ),
+        method="sigmoid",
+        cv=3,
+        ensemble=False,
+        n_jobs=1,
+    )
+
+
+# ==========================================
+# SHARED SVM PIPELINE
+# ==========================================
+
+def make_svm_pipeline(classifier):
+    """Shared preprocessing and approximate RBF feature mapping."""
+
+    return make_pipeline(
+        make_preprocessor(StandardScaler()),
+
+        Nystroem(
+            kernel="rbf",
+            n_components=NYSTROEM_COMPONENTS,
+            random_state=config.SEED,
+        ),
+
+        classifier,
+    )
+
+
 def build(scoring="average_precision"):
 
     # ==========================================
     # 1. BASE SVM
     # ==========================================
 
-    base = make_pipeline(
-        make_preprocessor(StandardScaler()),
-        Nystroem(
-            kernel="rbf",
-            n_components=NYSTROEM_COMPONENTS,
-            random_state=config.SEED,
-        ),
-        SVC(
-            kernel="linear",
-            probability=True,
-            cache_size=512,
-            random_state=config.SEED
-        )
+    base = make_svm_pipeline(
+        make_calibrated_svm()
     )
+
 
     # ==========================================
     # 2. TUNED SVM
     # ==========================================
 
-    tuned_pipeline = make_pipeline(
-        make_preprocessor(StandardScaler()),
-        Nystroem(
-            kernel="rbf",
-            n_components=NYSTROEM_COMPONENTS,
-            random_state=config.SEED,
-        ),
-        SVC(
-            kernel="linear",
-            probability=True,
-            cache_size=512,
-            random_state=config.SEED
-        )
+    tuned_pipeline = make_svm_pipeline(
+        make_calibrated_svm()
     )
 
     tuned_space = {
-        "svc__C": loguniform(0.01, 100),
-        "nystroem__gamma": loguniform(1e-4, 1),
-        "svc__shrinking": [True, False]
+        "calibratedclassifiercv__estimator__C":
+            loguniform(0.01, 100),
+
+        "nystroem__gamma":
+            loguniform(1e-4, 1),
     }
 
     tuned = RandomizedSearchCV(
@@ -86,45 +109,28 @@ def build(scoring="average_precision"):
         random_state=config.SEED,
         n_jobs=N_JOBS,
         refit=True,
-        verbose=1,
+        verbose=2,
         return_train_score=False,
         pre_dispatch=N_JOBS,
-        error_score="raise"
+        error_score="raise",
     )
+
 
     # ==========================================
     # 3. ENSEMBLE SVM
     # ==========================================
 
-    svm = SVC(
-        kernel="linear",
-        cache_size=512,
-        random_state=config.SEED
-    )
-
-    calibrated_svm = CalibratedClassifierCV(
-        estimator=svm,
-        method="sigmoid",
-        cv=3
-    )
-
     bagging_svm = BaggingClassifier(
-        estimator=calibrated_svm,
+        estimator=make_calibrated_svm(),
         n_estimators=5,
         max_samples=0.7,
         max_features=1.0,
         bootstrap=False,
         random_state=config.SEED,
-        n_jobs=1
+        n_jobs=1,
     )
 
-    ensemble_pipeline = make_pipeline(
-        make_preprocessor(StandardScaler()),
-        Nystroem(
-            kernel="rbf",
-            n_components=NYSTROEM_COMPONENTS,
-            random_state=config.SEED,
-        ),
+    ensemble_pipeline = make_svm_pipeline(
         bagging_svm
     )
 
@@ -139,10 +145,10 @@ def build(scoring="average_precision"):
             [3, 5],
 
         "baggingclassifier__max_samples":
-            [1.0],
+            [0.5, 0.7],
 
         "baggingclassifier__bootstrap":
-            [False]
+            [True, False],
     }
 
     ensemble = RandomizedSearchCV(
@@ -154,14 +160,15 @@ def build(scoring="average_precision"):
         random_state=config.SEED,
         n_jobs=N_JOBS,
         refit=True,
-        verbose=1,
+        verbose=2,
         return_train_score=False,
         pre_dispatch=N_JOBS,
-        error_score="raise"
+        error_score="raise",
     )
+
 
     return {
         "base": base,
         "tuned": tuned,
-        "ensemble": ensemble
+        "ensemble": ensemble,
     }
