@@ -482,21 +482,26 @@ def svm_performance(results, shown, stale, fresh):
             x=x, y="Cost:Q", tooltip=["Label", alt.Tooltip("Cost:Q", format=",")])
         st.altair_chart((lines + rule + dot).properties(height=280, title="Test cost by decision cut-off"))
 
-        st.markdown("**Confusion matrix**")
-        cells = pd.DataFrame({"Actual": ["Non-buyer", "Non-buyer", "Buyer", "Buyer"],
-                              "Predicted": ["Non-buyer", "Buyer", "Non-buyer", "Buyer"],
-                              "Type": ["TN", "FP", "FN", "TP"], "Sessions": [tn, fp, fn, tp]})
-        cells["Label"] = cells.apply(lambda r: f"{r['Type']}: {r['Sessions']:,}", axis=1)
-        cells["Share"] = cells.Sessions / len(y)
-        grid = alt.Chart(cells).encode(
-            x=alt.X("Predicted:N", sort=["Non-buyer", "Buyer"], axis=alt.Axis(orient="top", labelAngle=0)),
-            y=alt.Y("Actual:N", sort=["Non-buyer", "Buyer"]),
-        )
-        rect = grid.mark_rect().encode(color=alt.Color("Sessions:Q", scale=alt.Scale(scheme="blues"), legend=None),
-                                      tooltip=["Actual", "Predicted", "Type", "Sessions"])
-        labels = grid.mark_text(fontSize=15, fontWeight="bold").encode(text="Label:N",
-            color=alt.condition(alt.datum.Share > 0.3, alt.value("white"), alt.value("black")))
-        st.altair_chart((rect + labels).properties(height=190))
+        confusion_matrix_chart(tn, fp, fn, tp)
+
+
+def confusion_matrix_chart(tn, fp, fn, tp):
+    """The SVM page's confusion matrix: TN/FP/FN/TP labelled cells, shaded by session count."""
+    st.markdown("**Confusion matrix**")
+    cells = pd.DataFrame({"Actual": ["Non-buyer", "Non-buyer", "Buyer", "Buyer"],
+                          "Predicted": ["Non-buyer", "Buyer", "Non-buyer", "Buyer"],
+                          "Type": ["TN", "FP", "FN", "TP"], "Sessions": [tn, fp, fn, tp]})
+    cells["Label"] = cells.apply(lambda r: f"{r['Type']}: {r['Sessions']:,}", axis=1)
+    cells["Share"] = cells.Sessions / cells.Sessions.sum()
+    grid = alt.Chart(cells).encode(
+        x=alt.X("Predicted:N", sort=["Non-buyer", "Buyer"], axis=alt.Axis(orient="top", labelAngle=0)),
+        y=alt.Y("Actual:N", sort=["Non-buyer", "Buyer"]),
+    )
+    rect = grid.mark_rect().encode(color=alt.Color("Sessions:Q", scale=alt.Scale(scheme="blues"), legend=None),
+                                  tooltip=["Actual", "Predicted", "Type", "Sessions"])
+    labels = grid.mark_text(fontSize=15, fontWeight="bold").encode(text="Label:N",
+        color=alt.condition(alt.datum.Share > 0.3, alt.value("white"), alt.value("black")))
+    st.altair_chart((rect + labels).properties(height=190))
 
 
 def svm_tuning(results):
@@ -712,26 +717,32 @@ if view == "Performance" and ws != "m2":
                     f"{label}: Optuna's cost {results.cost[b]:,.0f} vs {results.cost[a]:,.0f} with the "
                     f"workstream's own search, in {results.fit_s[b] / results.fit_s[a]:.0%} of the fit time."
                 )
-        if ws != "m2":
+        if ws != "m1":
             st.success("\n".join(f"- {f}" for f in facts), icon=":material/flag:")
 
+        table = shown[
+            [
+                "name",
+                "pr_auc",
+                "auc",
+                "recall",
+                "precision",
+                "f1",
+                "acc",
+                "cost",
+                "threshold",
+                "train_pr_auc",
+                "overfit_gap",
+                "fit_s",
+            ]
+        ]
+        if ws == "m1":  # same best-per-column highlight as the SVM table; cut-off, train score and gap not ranked
+            best_style = "background-color: #D1FAE5; color: #065F46; font-weight: bold;"
+            table = table.style.highlight_max(
+                subset=["pr_auc", "auc", "recall", "precision", "f1", "acc"], props=best_style
+            ).highlight_min(subset=["cost", "fit_s"], props=best_style)
         st.dataframe(
-            shown[
-                [
-                    "name",
-                    "pr_auc",
-                    "auc",
-                    "recall",
-                    "precision",
-                    "f1",
-                    "acc",
-                    "cost",
-                    "threshold",
-                    "train_pr_auc",
-                    "overfit_gap",
-                    "fit_s",
-                ]
-            ],
+            table,
             hide_index=True,
             column_config={
                 "name": "Model",
@@ -926,39 +937,42 @@ if view == "Performance" and ws != "m2":
 
             pred = s >= cut  # same rule the threshold wrapper uses in predict()
             cm = np.array([[(~y & ~pred).sum(), (~y & pred).sum()], [(y & ~pred).sum(), (y & pred).sum()]])
-            cells = pd.DataFrame(
-                [
-                    {"Actual": a, "Predicted": p, "Sessions": int(cm[i, j]), "Share": cm[i, j] / cm.sum()}
-                    for i, a in enumerate(["Did not buy", "Bought"])
-                    for j, p in enumerate(["No offer", "Offer"])
-                ]
-            )
-            base = alt.Chart(cells).encode(
-                x=alt.X(
-                    "Predicted:N",
-                    title="Model's decision",
-                    sort=["No offer", "Offer"],
-                    axis=alt.Axis(orient="top", labelAngle=0, labelFontSize=13),
-                ),
-                y=alt.Y("Actual:N", title="Actually", sort=["Did not buy", "Bought"], axis=alt.Axis(labelFontSize=13)),
-            )
-            st.altair_chart(
-                (
-                    base.mark_rect().encode(color=alt.Color("Sessions:Q", legend=None, scale=alt.Scale(scheme="blues")))
-                    + base.mark_text(fontSize=16, fontWeight="bold").encode(
-                        text=alt.Text("Sessions:Q", format=","),
-                        # white on the dark (large) cells, black on the light ones
-                        color=alt.condition(alt.datum.Share > 0.3, alt.value("white"), alt.value("black")),
-                    )
-                ).properties(height=220),
-                alt=f"Confusion matrix of {model_label(pick)} on the test set",
-            )
-            tn, fp, fn, tp = cm.ravel()
-            with st.container(horizontal=True):
-                st.metric("Buyers caught (TP)", f"{tp:,}", border=True)
-                st.metric("Missed buyers (FN)", f"{fn:,}", border=True)
-                st.metric("Wasted offers (FP)", f"{fp:,}", border=True)
-                st.metric("Correctly skipped (TN)", f"{tn:,}", border=True)
+            if ws == "m1":
+                confusion_matrix_chart(*(int(v) for v in cm.ravel()))
+            else:
+                cells = pd.DataFrame(
+                    [
+                        {"Actual": a, "Predicted": p, "Sessions": int(cm[i, j]), "Share": cm[i, j] / cm.sum()}
+                        for i, a in enumerate(["Did not buy", "Bought"])
+                        for j, p in enumerate(["No offer", "Offer"])
+                    ]
+                )
+                base = alt.Chart(cells).encode(
+                    x=alt.X(
+                        "Predicted:N",
+                        title="Model's decision",
+                        sort=["No offer", "Offer"],
+                        axis=alt.Axis(orient="top", labelAngle=0, labelFontSize=13),
+                    ),
+                    y=alt.Y("Actual:N", title="Actually", sort=["Did not buy", "Bought"], axis=alt.Axis(labelFontSize=13)),
+                )
+                st.altair_chart(
+                    (
+                        base.mark_rect().encode(color=alt.Color("Sessions:Q", legend=None, scale=alt.Scale(scheme="blues")))
+                        + base.mark_text(fontSize=16, fontWeight="bold").encode(
+                            text=alt.Text("Sessions:Q", format=","),
+                            # white on the dark (large) cells, black on the light ones
+                            color=alt.condition(alt.datum.Share > 0.3, alt.value("white"), alt.value("black")),
+                        )
+                    ).properties(height=220),
+                    alt=f"Confusion matrix of {model_label(pick)} on the test set",
+                )
+                tn, fp, fn, tp = cm.ravel()
+                with st.container(horizontal=True):
+                    st.metric("Buyers caught (TP)", f"{tp:,}", border=True)
+                    st.metric("Missed buyers (FN)", f"{fn:,}", border=True)
+                    st.metric("Wasted offers (FP)", f"{fp:,}", border=True)
+                    st.metric("Correctly skipped (TN)", f"{tn:,}", border=True)
 
 if view == "Tuning" and ws != "m2":
     # ---------- how it trains ----------
