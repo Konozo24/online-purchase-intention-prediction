@@ -135,21 +135,27 @@ def build(scoring="average_precision"):
     )
 
     ensemble_space = {
-        "baggingclassifier__estimator__estimator__C":
-            loguniform(0.01, 100),
+    "baggingclassifier__estimator__estimator__C":
+        loguniform(0.01, 100),
 
-        "nystroem__gamma":
-            loguniform(1e-4, 1),
+    "nystroem__gamma":
+        loguniform(1e-4, 1),
 
-        "baggingclassifier__n_estimators":
-            [3, 5],
+    "baggingclassifier__n_estimators":
+        [3, 5],
 
-        "baggingclassifier__max_samples":
-            [0.5, 0.7],
+    "baggingclassifier__max_samples":
+        [0.5, 0.7, 0.9],
 
-        "baggingclassifier__bootstrap":
-            [True, False],
-    }
+    "baggingclassifier__bootstrap":
+        [True, False],
+
+    "nystroem__n_components":
+    [300, 500],
+
+    "baggingclassifier__estimator__estimator__class_weight":
+    [None, "balanced"],
+}
 
     ensemble = RandomizedSearchCV(
         estimator=ensemble_pipeline,
