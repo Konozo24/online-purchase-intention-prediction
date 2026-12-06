@@ -112,7 +112,7 @@ def run(X_tr, X_te, y_tr, y_te, only=None, save_dir=None, tier=None, builds=None
             model = with_tuned_threshold(model, objective=objective).fit(Xw, yw)
             label = f"{ws}_{name}{suffix}"
             if save_dir:
-                joblib.dump(model, Path(save_dir) / f"{label}.joblib")  # the Streamlit app loads these
+                joblib.dump(model, Path(save_dir) / f"{label}.joblib", compress=3)  # compressed: GitHub rejects files over 100 MB
             rows.append({"model": label, **score(model, X_te, y_te), "fit_s": time.time() - t})
             print(rows[-1], flush=True)
     return pd.DataFrame(rows).set_index("model").round(4)
