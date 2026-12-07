@@ -468,10 +468,14 @@ with form, st.container(border=True):
     st.subheader(":material/query_stats: What drives this prediction", anchor=False)
     unit = 100 if has_probability else 1  # probability changes in percentage points
     effects = drivers(session).assign(shown=lambda d: d.effect * unit)
-    effects = effects[effects.shown.abs() >= 0.5 * unit / 100].sort_values("shown", key=abs, ascending=False).head(5 if is_svm else 8)
+    # Every input that moves the prediction at all, even slightly: near 0% or 100% the MLP's curve is flat, so most
+    # inputs move it by under half a point and hiding them left a single bar
+    effects = effects[effects.shown.abs() > 0].sort_values("shown", key=abs, ascending=False)
+    if is_svm:
+        effects = effects.head(5)
     if effects.empty:
         st.info(
-            "No single input moves this prediction by more than half a point compared with a typical visitor.",
+            "No single input changes this prediction compared with a typical visitor.",
             icon=":material/info:",
         )
     else:
@@ -481,11 +485,11 @@ with form, st.container(border=True):
             .mark_bar()
             .encode(
                 x=alt.X("shown:Q", title="Effect on chance of buying (pts)" if has_probability else "Effect on score"),
-                y=alt.Y("Input:N", title=None, sort=None),
+                y=alt.Y("Input:N", title=None, sort=list(effects.Input)),  # biggest effect on top
                 color=alt.Color(
                     "Effect:N", scale=alt.Scale(domain=["Raises", "Lowers"], range=[BUY, NO_BUY]), legend=None
                 ),
-                tooltip=["Input", alt.Tooltip("shown:Q", format="+.1f", title="Effect")],
+                tooltip=["Input", alt.Tooltip("shown:Q", format="+.2f", title="Effect")],
             ),
             alt="How much each input raises or lowers this visitor's chance of buying, biggest first",
         )
