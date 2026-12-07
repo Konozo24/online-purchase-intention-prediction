@@ -736,7 +736,7 @@ if view == "Performance" and ws != "m2":
                 "fit_s",
             ]
         ]
-        if ws == "m1":  # same best-per-column highlight as the SVM table; cut-off, train score and gap not ranked
+        if ws in ("m1", "m3"):  # same best-per-column highlight as the SVM table; cut-off, train score and gap not ranked
             best_style = "background-color: #D1FAE5; color: #065F46; font-weight: bold;"
             table = table.style.highlight_max(
                 subset=["pr_auc", "auc", "recall", "precision", "f1", "acc"], props=best_style
