@@ -14,10 +14,6 @@ from src.features import make_preprocessor
 from src.tuning import SampledCV
 
 
-# ==========================================
-# CONFIGURATION
-# ==========================================
-
 NYSTROEM_COMPONENTS = 300
 
 TUNED_ITERATIONS = config.TUNE_TRIALS
@@ -25,10 +21,6 @@ ENSEMBLE_ITERATIONS = config.TUNE_TRIALS_ENSEMBLE
 
 N_JOBS = 2
 
-
-# ==========================================
-# CALIBRATED LINEAR SVM
-# ==========================================
 
 def make_calibrated_svm():
     """Linear SVM with calibrated purchase probabilities."""
@@ -47,9 +39,6 @@ def make_calibrated_svm():
     )
 
 
-# ==========================================
-# SHARED SVM PIPELINE
-# ==========================================
 
 def make_svm_pipeline(classifier):
     """Shared preprocessing and approximate RBF feature mapping."""
@@ -70,18 +59,10 @@ def make_svm_pipeline(classifier):
 def build():
     scoring = "average_precision"
 
-    # ==========================================
-    # 1. BASE SVM
-    # ==========================================
-
     base = make_svm_pipeline(
         make_calibrated_svm()
     )
 
-
-    # ==========================================
-    # 2. TUNED SVM
-    # ==========================================
 
     tuned_pipeline = make_svm_pipeline(
         make_calibrated_svm()
@@ -111,9 +92,6 @@ def build():
     )
 
 
-    # ==========================================
-    # 3. ENSEMBLE SVM
-    # ==========================================
 
     bagging_svm = BaggingClassifier(
         estimator=make_calibrated_svm(),
