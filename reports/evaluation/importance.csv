@@ -65,7 +65,7 @@ m4_ensemble,ProductRelated_Duration,0.00074,0.00028
 m4_ensemble,BounceRates,0.07916,0.00274
 m4_ensemble,ExitRates,0.03304,0.00529
 m4_ensemble,PageValues,0.49556,0.01128
-m4_ensemble,SpecialDay,0.02386,0.00228
+m4_ensemble,SpecialDay,0.02385,0.00229
 m4_ensemble,Weekend,0.00028,0.00018
 m4_ensemble,Month,0.01356,0.00224
 m4_ensemble,VisitorType,0.00435,0.00092
