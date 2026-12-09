@@ -167,7 +167,7 @@ def top_steps(session, n=3, include_all=False):
     out = pd.DataFrame(rows).assign(new=new, gain=new - p)
     if include_all:
         return out.sort_values("gain", ascending=False)
-    return out[out.gain >= 0.005].nlargest(n, "gain")  # original recommendation filter
+    return out[out.gain >= 0.005].nlargest(n, "gain")
 
 
 def apply_step(new_values):
@@ -356,7 +356,6 @@ prediction = int(model.predict(X_input)[0])  # uses the model's own cost-tuned c
 is_svm = name.startswith("m2_")
 
 
-# SVM has a simpler prediction display; all other families retain their original gauge.
 with result, st.container(border=True):
     st.caption(f":material/model_training: {model_label(name)}")
     if is_svm:
@@ -381,7 +380,6 @@ with result, st.container(border=True):
 
 with result, st.container(border=True):
     st.subheader(":material/lightbulb: Recommended action", anchor=False)
-    # Preserve the original model decision, not a new marketing policy.
     if prediction == 1:
         st.success(
             ("The visitor exceeds the cost-optimised decision threshold. "

@@ -15,7 +15,7 @@ from src.evaluate import SHAP_MODELS, model_scores
 TIERS = {"tuned": "Single model", "ensemble": "Ensemble"}
 SEARCHES = {"OptunaSearch": "Optuna (TPE)", "GridSearchCV": "Grid search", "RandomizedSearchCV": "Random search"}
 
-# Factual description of each workstream's code; filled in per workstream
+# Factual description of each workstream's code
 DESCRIPTIONS = {
     "m1": {
         "model": "kNN",
@@ -48,7 +48,6 @@ DESCRIPTIONS = {
     },
 }
 
-# SVM training description
 DESCRIPTIONS["m2"] = {
     "model": "SVM (Nyström RBF approximation + LinearSVC)",
     "scaler": "StandardScaler",
@@ -246,11 +245,6 @@ def test_scores(name, up_to_date):
         return saved["y"], saved[name], float(saved[f"cut_{name}"])
     return _predict_scores(name)
 
-
-
-# ==========================================
-# SVM-only simplified presentation
-# ==========================================
 
 SVM_LABELS = {
     "m2_base": "Base",
@@ -680,7 +674,6 @@ view = st.segmented_control(
     label_visibility="collapsed",
 )
 
-# The existing pages below remain intact for the other three workstreams.
 if ws == "m2":
     if view == "Performance":
         svm_performance(results, shown, stale, fresh)
